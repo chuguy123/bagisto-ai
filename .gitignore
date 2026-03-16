@@ -80,7 +80,8 @@ coverage.xml
 *.joblib
 *.h5
 *.model
-models/
+/services/recommendations/models/
+/services/analytics/models/
 checkpoints/
 
 # Jupyter
@@ -155,3 +156,4 @@ desktop.ini
 *.bak
 *.tmp
 *.orig
+/storage/debugbar/

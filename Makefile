@@ -1,0 +1,138 @@
+.PHONY: help setup up down restart build build-no-cache \
+        shell shell-nginx shell-db shell-redis \
+        artisan composer npm \
+        migrate seed fresh cache cache-clear \
+        logs logs-app logs-nginx logs-db \
+        test test-coverage
+
+DC  = docker compose
+APP = $(DC) exec app
+
+# ============================================================
+# Help
+# ============================================================
+
+.DEFAULT_GOAL := help
+
+help: ## Show available commands
+	@echo ""
+	@echo "  \033[1mBagisto AI — available commands\033[0m"
+	@echo ""
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+	@echo ""
+
+# ============================================================
+# Setup & Lifecycle
+# ============================================================
+
+setup: ## First run: build + start + build assets
+	@cp -n .env.docker.example .env 2>/dev/null && echo "  .env created from .env.docker.example" || echo "  .env already exists, skipping"
+	@$(DC) build
+	@$(DC) up -d
+	@echo "\n  Building frontend assets..."
+	@$(MAKE) npm-build
+	@echo "\033[32m\n  ✓ Setup complete! App running at http://localhost\033[0m\n"
+
+up: ## Start all containers
+	$(DC) up -d
+
+down: ## Stop all containers
+	$(DC) down
+
+restart: ## Restart all containers
+	$(DC) restart
+
+build: ## Build Docker images
+	$(DC) build
+
+build-no-cache: ## Rebuild images without cache
+	$(DC) build --no-cache
+
+ps: ## Show running containers
+	$(DC) ps
+
+# ============================================================
+# Shell Access
+# ============================================================
+
+shell: ## Enter app container (sh)
+	$(DC) exec app sh
+
+shell-nginx: ## Enter nginx container
+	$(DC) exec nginx sh
+
+shell-db: ## Open psql in postgres container
+	$(DC) exec postgres psql -U $${DB_USERNAME:-bagisto} -d $${DB_DATABASE:-bagisto}
+
+shell-redis: ## Open redis-cli
+	$(DC) exec redis redis-cli
+
+# ============================================================
+# Laravel / Artisan
+# ============================================================
+
+artisan: ## Run artisan: make artisan cmd="route:list"
+	$(APP) php artisan $(cmd)
+
+composer: ## Run composer: make composer cmd="require pkg"
+	$(APP) composer $(cmd)
+
+npm: ## Run npm: make npm cmd="run build"
+	$(APP) npm $(cmd)
+
+npm-build: ## Build all frontend assets (shop + admin)
+	cd packages/Webkul/Shop && npm install && npm run build
+	cd packages/Webkul/Admin && npm install && npm run build
+
+npm-dev: ## Start Vite dev server for shop
+	cd packages/Webkul/Shop && npm run dev
+
+migrate: ## Run database migrations
+	$(APP) php artisan migrate --force
+
+seed: ## Run database seeders
+	$(APP) php artisan db:seed --force
+
+fresh: ## Drop all tables, re-run migrations and seed
+	$(APP) php artisan migrate:fresh --seed --force
+
+cache: ## Cache config, routes and views
+	$(APP) php artisan config:cache
+	$(APP) php artisan route:cache
+	$(APP) php artisan view:cache
+
+cache-clear: ## Clear all caches
+	$(APP) php artisan optimize:clear
+
+key: ## Generate app key
+	$(APP) php artisan key:generate
+
+horizon: ## Start Laravel Horizon (queue worker)
+	$(APP) php artisan horizon
+
+# ============================================================
+# Testing
+# ============================================================
+
+test: ## Run PHPUnit tests
+	$(APP) php artisan test
+
+test-coverage: ## Run tests with HTML coverage report
+	$(APP) php artisan test --coverage
+
+# ============================================================
+# Logs
+# ============================================================
+
+logs: ## Tail logs of all services
+	$(DC) logs -f
+
+logs-app: ## Tail app container logs
+	$(DC) logs -f app
+
+logs-nginx: ## Tail nginx logs
+	$(DC) logs -f nginx
+
+logs-db: ## Tail postgres logs
+	$(DC) logs -f postgres
