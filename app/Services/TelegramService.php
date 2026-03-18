@@ -2,40 +2,56 @@
 
 namespace App\Services;
 
+use App\Services\Contracts\TelegramServiceInterface;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
-class TelegramService
+class TelegramService implements TelegramServiceInterface
 {
-    private string $apiUrl = 'https://api.telegram.org/bot';
+    private const API_URL = 'https://api.telegram.org/bot';
 
-    public function sendMessage(string $text, ?string $parseMode = 'Markdown'): bool
+    private readonly string $token;
+
+    private readonly string $chatId;
+
+    public function __construct()
     {
-        $token  = config('services.telegram.bot_token');
-        $chatId = config('services.telegram.chat_id');
+        $this->token = config('services.telegram.bot_token', '');
+        $this->chatId = config('services.telegram.chat_id', '');
+    }
 
-        if (! $token || ! $chatId) {
-            return false;
+    public function isConfigured(): bool
+    {
+        return $this->token !== '' && $this->chatId !== '';
+    }
+
+    /**
+     * Send an HTML-formatted message to the configured chat.
+     *
+     * Uses HTML parse mode — safer than MarkdownV2 (no need to escape special chars).
+     *
+     * @throws RuntimeException|ConnectionException when the Telegram API returns an error
+     */
+    public function send(string $text): void
+    {
+        if (! $this->isConfigured()) {
+            Log::debug('Telegram not configured, skipping message.');
+
+            return;
         }
 
-        try {
-            $response = Http::timeout(10)->post("{$this->apiUrl}{$token}/sendMessage", [
-                'chat_id'    => $chatId,
-                'text'       => $text,
-                'parse_mode' => $parseMode,
-            ]);
+        $response = Http::timeout(10)->post(self::API_URL.$this->token.'/sendMessage', [
+            'chat_id' => $this->chatId,
+            'text' => $text,
+            'parse_mode' => 'HTML',
+        ]);
 
-            if (! $response->successful()) {
-                Log::warning('Telegram API error: ' . $response->body());
-
-                return false;
-            }
-
-            return true;
-        } catch (\Throwable $e) {
-            Log::warning('Telegram send failed: ' . $e->getMessage());
-
-            return false;
+        if (! $response->successful()) {
+            $error = $response->json('description', $response->body());
+            Log::warning("Telegram API error: {$error}");
+            throw new RuntimeException("Telegram API error: {$error}");
         }
     }
 }

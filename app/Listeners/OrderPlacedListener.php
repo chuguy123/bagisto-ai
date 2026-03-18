@@ -16,7 +16,7 @@ class OrderPlacedListener
         SendOrderConfirmationEmail::dispatch($order->id)
             ->onQueue('notifications');
 
-        // Telegram alert to store owner
+        // Telegram alert to a store owner
         NotifyTelegramNewOrder::dispatch($order->id)
             ->onQueue('notifications');
 

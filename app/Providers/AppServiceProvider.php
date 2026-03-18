@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Kafka\KafkaProducer;
 use App\Listeners\OrderPlacedListener;
+use App\Services\Contracts\TelegramServiceInterface;
 use App\Services\TelegramService;
 use Barryvdh\Debugbar\Facades\Debugbar;
 use Illuminate\Support\Facades\Artisan;
@@ -46,7 +47,7 @@ class AppServiceProvider extends ServiceProvider
         // Bagisto fires string-based events — listen to new order placement
         Event::listen('checkout.order.save.after', OrderPlacedListener::class);
 
-        $this->app->singleton(TelegramService::class);
+        $this->app->singleton(TelegramServiceInterface::class, TelegramService::class);
         $this->app->singleton(KafkaProducer::class);
     }
 }
