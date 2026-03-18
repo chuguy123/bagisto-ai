@@ -24,7 +24,7 @@ class SendOrderConfirmationEmail implements ShouldQueue
 
     public function handle(): void
     {
-        $order = Order::with(['items', 'customer', 'billing_address'])->find($this->orderId);
+        $order = Order::with(['items', 'customer', 'addresses'])->find($this->orderId);
 
         if (! $order || ! $order->customer_email) {
             return;
