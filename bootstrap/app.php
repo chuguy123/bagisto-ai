@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EncryptCookies;
+use App\Console\Commands\CheckAbandonedCarts;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Cookie\Middleware\EncryptCookies as BaseEncryptCookies;
 use Illuminate\Foundation\Application;
@@ -44,7 +45,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->trustProxies('*');
     })
     ->withSchedule(function (Schedule $schedule) {
-        //
+        // Check for abandoned carts every hour
+        $schedule->command(CheckAbandonedCarts::class)->hourly();
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //

@@ -34,8 +34,10 @@ setup: ## First run: build + start + build assets
 	@$(MAKE) npm-build
 	@echo "\033[32m\n  ✓ Setup complete! App running at http://localhost\033[0m\n"
 
-up: ## Start all containers
+up: ## Start all containers (app, nginx, mysql, redis, horizon, kafka, zookeeper, elasticsearch)
 	$(DC) up -d
+	@echo ""
+	@$(DC) ps
 
 down: ## Stop all containers
 	$(DC) down
@@ -68,6 +70,9 @@ shell-db: ## Open psql in postgres container
 shell-redis: ## Open redis-cli
 	$(DC) exec redis redis-cli
 
+shell-kafka: ## Open kafka-topics CLI
+	$(DC) exec kafka kafka-topics --bootstrap-server localhost:9092 --list
+
 # ============================================================
 # Laravel / Artisan
 # ============================================================
@@ -93,6 +98,12 @@ migrate: ## Run database migrations
 
 seed: ## Run database seeders
 	$(APP) php artisan db:seed --force
+
+seed-products: ## Seed demo products from Bagisto installer (~10 products)
+	$(APP) php artisan db:seed --class="Webkul\Installer\Database\Seeders\ProductTableSeeder"
+
+fake-data: ## Generate fake data interactively (customers, categories, products)
+	$(APP) php artisan bagisto:fake
 
 fresh: ## Drop all tables, re-run migrations and seed
 	$(APP) php artisan migrate:fresh --seed --force
@@ -136,3 +147,9 @@ logs-nginx: ## Tail nginx logs
 
 logs-db: ## Tail postgres logs
 	$(DC) logs -f postgres
+
+logs-horizon: ## Tail Horizon logs
+	$(DC) logs -f horizon
+
+logs-kafka: ## Tail Kafka logs
+	$(DC) logs -f kafka

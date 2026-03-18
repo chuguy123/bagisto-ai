@@ -29,12 +29,14 @@
         "khaled.alshamaa/ar-php": "^6.0.0",
         "konekt/concord": "^1.2",
         "laravel/framework": "^11.0",
+        "laravel/horizon": "^5.45",
         "laravel/octane": "^2.3",
         "laravel/sanctum": "^4.0",
         "laravel/socialite": "^5.0",
         "laravel/tinker": "^2.0",
         "laravel/ui": "^4.0",
         "maatwebsite/excel": "^3.1.46",
+        "mateusjunges/laravel-kafka": "^1.13",
         "mpdf/mpdf": "^8.2",
         "nesbot/carbon": "^2.72.2",
         "openai-php/laravel": "^0.10.1",
@@ -142,6 +144,9 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "platform": {
+            "ext-rdkafka": "6.0.0"
         }
     },
     "minimum-stability": "stable",

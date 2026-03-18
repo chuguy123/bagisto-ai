@@ -30,7 +30,12 @@ echo ">>> Running migrations..."
 php artisan migrate --force
 
 echo ">>> Seeding database (first run only)..."
-php artisan db:seed --force --no-interaction 2>/dev/null || true
+SEEDED=$(php artisan tinker --execute="echo \DB::table('channels')->count();" 2>/dev/null | tr -d '[:space:]')
+if [ "$SEEDED" = "0" ] || [ -z "$SEEDED" ]; then
+    php artisan db:seed --force --no-interaction
+else
+    echo "Database already seeded, skipping."
+fi
 
 echo ">>> Linking storage..."
 php artisan storage:link --force 2>/dev/null || true

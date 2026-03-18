@@ -15,6 +15,7 @@ RUN apk add --no-cache \
     imagemagick-dev \
     linux-headers \
     mariadb-dev \
+    librdkafka-dev \
     $PHPIZE_DEPS
 
 # PHP extensions
@@ -34,9 +35,9 @@ RUN docker-php-ext-configure gd --with-jpeg --with-webp \
         calendar \
         pdo_mysql
 
-# Redis & Imagick via PECL
-RUN pecl install redis imagick \
-    && docker-php-ext-enable redis imagick \
+# Redis, Imagick, rdkafka via PECL
+RUN pecl install redis imagick rdkafka \
+    && docker-php-ext-enable redis imagick rdkafka \
     && apk del $PHPIZE_DEPS
 
 # Composer
