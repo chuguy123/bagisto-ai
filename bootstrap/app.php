@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EncryptCookies;
+use App\Http\Middleware\InternalApiAuth;
 use App\Console\Commands\CheckAbandonedCarts;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Cookie\Middleware\EncryptCookies as BaseEncryptCookies;
@@ -15,6 +16,8 @@ use Webkul\Installer\Http\Middleware\CanInstall;
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
+        apiPrefix: 'api/v1',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
@@ -43,6 +46,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->replaceInGroup('web', BaseEncryptCookies::class, EncryptCookies::class);
 
         $middleware->trustProxies('*');
+
+        $middleware->alias([
+            'internal.api' => InternalApiAuth::class,
+        ]);
     })
     ->withSchedule(function (Schedule $schedule) {
         // Check for abandoned carts every hour

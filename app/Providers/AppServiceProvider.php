@@ -4,6 +4,9 @@ namespace App\Providers;
 
 use App\Kafka\KafkaProducer;
 use App\Listeners\OrderPlacedListener;
+use App\Listeners\RecordCartAddBehavior;
+use App\Listeners\RecordPurchaseBehavior;
+use App\Listeners\RecordWishlistBehavior;
 use App\Services\Contracts\TelegramServiceInterface;
 use App\Services\TelegramService;
 use Barryvdh\Debugbar\Facades\Debugbar;
@@ -46,6 +49,11 @@ class AppServiceProvider extends ServiceProvider
 
         // Bagisto fires string-based events — listen to new order placement
         Event::listen('checkout.order.save.after', OrderPlacedListener::class);
+
+        // Behavior tracking for AI recommendations (Task 5)
+        Event::listen('checkout.order.save.after', RecordPurchaseBehavior::class);
+        Event::listen('customer.wishlist.create.after', RecordWishlistBehavior::class);
+        Event::listen('checkout.cart.add.after', RecordCartAddBehavior::class);
 
         $this->app->singleton(TelegramServiceInterface::class, TelegramService::class);
         $this->app->singleton(KafkaProducer::class);
