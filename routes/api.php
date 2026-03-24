@@ -29,4 +29,5 @@ Route::middleware('auth:sanctum')->group(function () {
 // Internal routes — for Python microservice (Task 6)
 Route::middleware('internal.api')->group(function () {
     Route::get('internal/interactions', [InteractionExportController::class, 'index']);
+    Route::get('internal/products', [InteractionExportController::class, 'products']);
 });

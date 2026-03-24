@@ -3,6 +3,7 @@
 namespace Webkul\Shop\Http\Controllers\API;
 
 use Illuminate\Http\Resources\Json\JsonResource;
+use App\Services\RecommendationService;
 use Webkul\Category\Repositories\CategoryRepository;
 use Webkul\Marketing\Jobs\UpdateCreateSearchTerm as UpdateCreateSearchTermJob;
 use Webkul\Product\Repositories\ProductRepository;
@@ -90,6 +91,33 @@ class ProductController extends APIController
         $effectiveQuery = $this->productRepository->setSearchEngine($searchEngine)->getSuggestions($originalQuery);
 
         return $effectiveQuery;
+    }
+
+    /**
+     * AI-powered recommended products for the current customer.
+     * Falls back to popular products for guests.
+     */
+    public function recommended(): JsonResource
+    {
+        $service = app(RecommendationService::class);
+        $customer = auth('customer')->user();
+
+        if ($customer) {
+            $productIds = $service->getForUser($customer->id);
+        } else {
+            $productIds = $service->getPopular();
+        }
+
+        if (empty($productIds)) {
+            return ProductResource::collection(collect());
+        }
+
+        $products = $this->productRepository->getModel()
+            ->whereIn('id', $productIds)
+            ->where('status', 1)
+            ->get();
+
+        return ProductResource::collection($products);
     }
 
     /**

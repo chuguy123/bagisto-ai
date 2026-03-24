@@ -86,4 +86,12 @@
                 @break
         @endswitch
     @endforeach
+
+    <!-- AI Recommendations (logged-in customers only) -->
+    @auth('customer')
+        <x-shop::products.carousel
+            :title="trans('shop::app.products.view.recommended-title')"
+            :src="route('shop.api.products.recommended.index')"
+        />
+    @endauth
 </x-shop::layouts>

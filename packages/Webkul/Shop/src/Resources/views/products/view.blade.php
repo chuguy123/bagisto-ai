@@ -701,6 +701,12 @@
                         :title="trans('shop::app.products.view.up-sell-title')"
                         :src="route('shop.api.products.up-sell.index', ['id' => $product->id])"
                     />
+
+                    <!-- AI Recommendations -->
+                    <x-shop::products.carousel
+                        :title="trans('shop::app.products.view.recommended-title')"
+                        :src="route('shop.api.products.recommended.index')"
+                    />
                 </template>
             </div>
         </script>

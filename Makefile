@@ -153,3 +153,16 @@ logs-horizon: ## Tail Horizon logs
 
 logs-kafka: ## Tail Kafka logs
 	$(DC) logs -f kafka
+
+logs-recommendations: ## Tail Recommendations service logs
+	$(DC) logs -f recommendations
+
+# ============================================================
+# Recommendations (Task 6)
+# ============================================================
+
+train-recommendations: ## Trigger LightFM model training
+	curl -s -X POST http://localhost:$${FORWARD_RECOMMENDATIONS_PORT:-8001}/train | python3 -m json.tool
+
+shell-recommendations: ## Enter recommendations container
+	$(DC) exec recommendations sh

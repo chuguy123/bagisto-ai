@@ -218,6 +218,31 @@ services:
     restart: unless-stopped
 
   # ============================================================
+  # Recommendations — Python LightFM microservice (Task 6)
+  # ============================================================
+  recommendations:
+    build:
+      context: ./services/recommendations
+      dockerfile: Dockerfile
+    ports:
+      - "${FORWARD_RECOMMENDATIONS_PORT:-8001}:8001"
+    environment:
+      LARAVEL_API_URL: http://nginx
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MODEL_DIR: /app/models
+      RETRAIN_INTERVAL_HOURS: ${RETRAIN_INTERVAL_HOURS:-6}
+    volumes:
+      - recommendations_models:/app/models
+    depends_on:
+      - nginx
+      - redis
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
   # Elasticsearch — smart search (Task 4)
   # ============================================================
   elasticsearch:
@@ -252,3 +277,4 @@ volumes:
   mysql_data:
   redis_data:
   elasticsearch_data:
+  recommendations_models:

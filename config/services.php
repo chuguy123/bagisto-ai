@@ -88,4 +88,8 @@ return [
     'internal_api' => [
         'key' => env('INTERNAL_API_KEY'),
     ],
+
+    'recommendations' => [
+        'url' => env('RECOMMENDATION_SERVICE_URL', 'http://recommendations:8001'),
+    ],
 ];
