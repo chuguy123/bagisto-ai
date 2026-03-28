@@ -161,6 +161,12 @@ logs-recommendations: ## Tail Recommendations service logs
 # Recommendations (Task 6)
 # ============================================================
 
+seed-store: ## Seed 1000 realistic products + 50 customers + 8000 behaviors for AI training
+	$(APP) php artisan app:seed-realistic-store --fresh
+
+seed-store-small: ## Quick seed: 100 products + 10 customers + 500 behaviors
+	$(APP) php artisan app:seed-realistic-store --fresh --products=100 --customers=10 --behaviors=500
+
 train-recommendations: ## Trigger LightFM model training
 	curl -s -X POST http://localhost:$${FORWARD_RECOMMENDATIONS_PORT:-8001}/train | python3 -m json.tool
 
