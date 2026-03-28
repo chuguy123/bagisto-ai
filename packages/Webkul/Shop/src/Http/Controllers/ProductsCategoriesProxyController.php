@@ -2,6 +2,8 @@
 
 namespace Webkul\Shop\Http\Controllers;
 
+use App\Enums\BehaviorEventType;
+use App\Models\UserBehavior;
 use Illuminate\Http\Request;
 use Webkul\Category\Repositories\CategoryRepository;
 use Webkul\Marketing\Repositories\URLRewriteRepository;
@@ -85,6 +87,17 @@ class ProductsCategoriesProxyController extends Controller
             }
 
             visitor()->visit($product);
+
+            // Track product view for AI recommendations
+            if ($customer = auth('customer')->user()) {
+                UserBehavior::record(
+                    customerId: $customer->id,
+                    eventType: BehaviorEventType::ProductView,
+                    productId: $product->id,
+                    metadata: ['source' => 'product_page'],
+                    channelId: core()->getCurrentChannel()->id,
+                );
+            }
 
             return view('shop::products.view', compact('product'));
         }
