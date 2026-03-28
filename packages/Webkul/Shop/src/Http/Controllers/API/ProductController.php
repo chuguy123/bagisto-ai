@@ -113,8 +113,14 @@ class ProductController extends APIController
         }
 
         $products = $this->productRepository->getModel()
-            ->whereIn('id', $productIds)
-            ->where('status', 1)
+            ->whereIn('products.id', $productIds)
+            ->join('product_flat', function ($join) {
+                $join->on('products.id', '=', 'product_flat.product_id')
+                    ->where('product_flat.status', 1)
+                    ->where('product_flat.channel', core()->getCurrentChannelCode())
+                    ->where('product_flat.locale', app()->getLocale());
+            })
+            ->select('products.*')
             ->get();
 
         return ProductResource::collection($products);
