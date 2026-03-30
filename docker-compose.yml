@@ -236,6 +236,8 @@ services:
       KAFKA_BROKERS: kafka:29092
       KAFKA_CONSUMER_GROUP: recommendations
       KAFKA_RETRAIN_THRESHOLD: ${KAFKA_RETRAIN_THRESHOLD:-50}
+      TRAINING_DATA_WINDOW_DAYS: ${TRAINING_DATA_WINDOW_DAYS:-90}
+      TRAINING_MAX_INTERACTIONS: ${TRAINING_MAX_INTERACTIONS:-500000}
     volumes:
       - recommendations_models:/app/models
     depends_on:
