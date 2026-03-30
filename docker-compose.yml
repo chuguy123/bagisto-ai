@@ -233,11 +233,15 @@ services:
       REDIS_PORT: 6379
       MODEL_DIR: /app/models
       RETRAIN_INTERVAL_HOURS: ${RETRAIN_INTERVAL_HOURS:-6}
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CONSUMER_GROUP: recommendations
+      KAFKA_RETRAIN_THRESHOLD: ${KAFKA_RETRAIN_THRESHOLD:-50}
     volumes:
       - recommendations_models:/app/models
     depends_on:
       - nginx
       - redis
+      - kafka
     networks:
       - bagisto
     restart: unless-stopped

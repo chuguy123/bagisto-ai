@@ -3,6 +3,8 @@
 namespace App\Listeners;
 
 use App\Enums\BehaviorEventType;
+use App\Jobs\PublishKafkaEvent;
+use App\Kafka\KafkaEvent;
 use App\Models\UserBehavior;
 use Webkul\Customer\Models\Wishlist;
 
@@ -20,5 +22,10 @@ class RecordWishlistBehavior
             productId: $wishlist->product_id,
             channelId: $wishlist->channel_id,
         );
+
+        PublishKafkaEvent::dispatch(KafkaEvent::ProductWishlisted, [
+            'customer_id' => $wishlist->customer_id,
+            'product_id' => $wishlist->product_id,
+        ])->onQueue('kafka');
     }
 }

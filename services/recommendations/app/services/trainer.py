@@ -7,6 +7,7 @@ from lightfm import LightFM
 from scipy.sparse import coo_matrix, csr_matrix
 
 from app.services.data_fetcher import data_fetcher
+from app.services.interaction_buffer import interaction_buffer
 from app.services.model_store import model_store
 
 logger = logging.getLogger(__name__)
@@ -129,11 +130,10 @@ def _compute_popular_items(
 
 
 def train_model() -> dict[str, Any]:
-    """Fetch data, train LightFM model, save to disk. Returns training stats."""
+    """Full retrain: fetch all data from API, build model from scratch."""
     start = time.time()
 
-    # Fetch data from Laravel
-    logger.info("Fetching interactions...")
+    logger.info("Fetching interactions from API...")
     interactions = data_fetcher.fetch_interactions()
     if not interactions:
         raise ValueError("No interactions found — cannot train model")
@@ -184,8 +184,12 @@ def train_model() -> dict[str, Any]:
     }
     model_store.save(model, mappings, item_features, metadata)
 
+    # Drain buffer so buffered events don't trigger an unnecessary partial fit
+    # (full retrain already includes all data from the DB)
+    interaction_buffer.drain()
+
     duration = round(time.time() - start, 2)
-    logger.info(f"Training completed in {duration}s")
+    logger.info(f"Full retrain completed in {duration}s")
 
     return {
         "n_users": n_users,
@@ -193,4 +197,83 @@ def train_model() -> dict[str, Any]:
         "n_interactions": n_interactions,
         "n_categories": len(mappings["category_ids"]),
         "duration_seconds": duration,
+        "mode": "full",
+    }
+
+
+def partial_fit_from_buffer() -> dict[str, Any] | None:
+    """Drain the Kafka buffer and do a partial or full retrain.
+
+    - If all user/product IDs in the buffer are already known to the model
+      → fit_partial() on just the new interactions (fast, ~seconds).
+    - If there are new IDs → full retrain (slower, but includes everything).
+    - If no model is loaded yet → full retrain.
+
+    Returns training stats dict, or None if the buffer was empty.
+    """
+    buffered = interaction_buffer.drain()
+    if not buffered:
+        return None
+
+    # No model yet — need full retrain
+    if not model_store.is_loaded:
+        logger.info("No model loaded — falling back to full retrain")
+        return train_model()
+
+    mappings = model_store.mappings
+    user_to_idx = mappings["user_to_idx"]
+    product_to_idx = mappings["product_to_idx"]
+
+    # Check if all IDs are known
+    has_new_ids = False
+    for event in buffered:
+        if int(event["customer_id"]) not in user_to_idx:
+            has_new_ids = True
+            break
+        if int(event["product_id"]) not in product_to_idx:
+            has_new_ids = True
+            break
+
+    if has_new_ids:
+        logger.info(
+            f"Buffer has {len(buffered)} events with new user/product IDs "
+            "— falling back to full retrain"
+        )
+        return train_model()
+
+    # All IDs known — partial fit
+    start = time.time()
+    logger.info(f"Partial fit on {len(buffered)} buffered interactions")
+
+    interaction_matrix = _build_interaction_matrix(buffered, mappings)
+
+    model_store.model.fit_partial(
+        interaction_matrix,
+        item_features=model_store.item_features,
+        epochs=10,
+        num_threads=2,
+        verbose=False,
+    )
+
+    # Update popular items with new data
+    all_interactions = data_fetcher.fetch_interactions()
+    popular_items = _compute_popular_items(all_interactions)
+    model_store.metadata["popular_items"] = popular_items
+    model_store.metadata["n_interactions"] += interaction_matrix.nnz
+
+    # Persist updated model
+    model_store.save(
+        model_store.model,
+        mappings,
+        model_store.item_features,
+        model_store.metadata,
+    )
+
+    duration = round(time.time() - start, 2)
+    logger.info(f"Partial fit completed in {duration}s")
+
+    return {
+        "n_new_interactions": interaction_matrix.nnz,
+        "duration_seconds": duration,
+        "mode": "partial",
     }

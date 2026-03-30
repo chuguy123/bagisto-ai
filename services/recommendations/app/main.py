@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -12,6 +13,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 scheduler = BackgroundScheduler()
+_kafka_task: asyncio.Task | None = None
 
 
 def scheduled_train():
@@ -28,12 +30,21 @@ def scheduled_train():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _kafka_task
+
     # Startup: try to load existing model
     model_store.reload()
     if model_store.is_loaded:
         logger.info("Model loaded from disk on startup")
     else:
         logger.info("No trained model found — call POST /train to train")
+
+    # Start Kafka consumer as background task
+    if settings.kafka_brokers:
+        from app.services.kafka_consumer import start_kafka_consumer
+
+        _kafka_task = asyncio.create_task(start_kafka_consumer())
+        logger.info("Kafka consumer background task started")
 
     # Start periodic retraining
     if settings.retrain_interval_hours > 0:
@@ -50,6 +61,12 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
+    if _kafka_task:
+        _kafka_task.cancel()
+        try:
+            await _kafka_task
+        except asyncio.CancelledError:
+            pass
     scheduler.shutdown(wait=False)
 
 
