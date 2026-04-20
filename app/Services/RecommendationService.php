@@ -22,11 +22,7 @@ class RecommendationService
      */
     public function getForUser(int $customerId, int $limit = 10): array
     {
-        return Cache::remember(
-            "recs:user:{$customerId}",
-            3600,
-            fn () => $this->fetchRecommendations("/recommendations/{$customerId}", $limit)
-        );
+        return $this->cachedFetch("recs:user:{$customerId}", "/recommendations/{$customerId}", $limit);
     }
 
     /**
@@ -36,11 +32,7 @@ class RecommendationService
      */
     public function getSimilar(int $productId, int $limit = 8): array
     {
-        return Cache::remember(
-            "recs:similar:{$productId}",
-            3600,
-            fn () => $this->fetchRecommendations("/similar/{$productId}", $limit)
-        );
+        return $this->cachedFetch("recs:similar:{$productId}", "/similar/{$productId}", $limit);
     }
 
     /**
@@ -50,11 +42,27 @@ class RecommendationService
      */
     public function getPopular(int $limit = 10): array
     {
-        return Cache::remember(
-            'recs:popular',
-            3600,
-            fn () => $this->fetchRecommendations('/popular', $limit)
-        );
+        return $this->cachedFetch('recs:popular', '/popular', $limit);
+    }
+
+    /**
+     * Fetch recommendations with caching. Never caches empty results
+     * so transient failures don't stick for the full TTL.
+     */
+    private function cachedFetch(string $cacheKey, string $path, int $limit): array
+    {
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && !empty($cached)) {
+            return $cached;
+        }
+
+        $result = $this->fetchRecommendations($path, $limit);
+
+        if (!empty($result)) {
+            Cache::put($cacheKey, $result, 3600);
+        }
+
+        return $result;
     }
 
     /**

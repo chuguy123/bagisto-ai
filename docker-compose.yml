@@ -38,11 +38,13 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-secret}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      CACHE_DRIVER: redis
+      CACHE_STORE: redis
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       ELASTICSEARCH_HOST: elasticsearch:9200
       KAFKA_BROKERS: kafka:29092
+      RECOMMENDATION_SERVICE_URL: http://recommendations:8001
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     depends_on:
@@ -120,6 +122,7 @@ services:
       REDIS_PORT: 6379
       QUEUE_CONNECTION: redis
       KAFKA_BROKERS: kafka:29092
+      RECOMMENDATION_SERVICE_URL: http://recommendations:8001
     depends_on:
       mysql:
         condition: service_healthy
@@ -150,9 +153,10 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-secret}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      CACHE_DRIVER: redis
+      CACHE_STORE: redis
       QUEUE_CONNECTION: redis
       KAFKA_BROKERS: kafka:29092
+      RECOMMENDATION_SERVICE_URL: http://recommendations:8001
     depends_on:
       mysql:
         condition: service_healthy
@@ -235,7 +239,7 @@ services:
       RETRAIN_INTERVAL_HOURS: ${RETRAIN_INTERVAL_HOURS:-6}
       KAFKA_BROKERS: kafka:29092
       KAFKA_CONSUMER_GROUP: recommendations
-      KAFKA_RETRAIN_THRESHOLD: ${KAFKA_RETRAIN_THRESHOLD:-50}
+      KAFKA_RETRAIN_THRESHOLD: ${KAFKA_RETRAIN_THRESHOLD:-5}
       TRAINING_DATA_WINDOW_DAYS: ${TRAINING_DATA_WINDOW_DAYS:-90}
       TRAINING_MAX_INTERACTIONS: ${TRAINING_MAX_INTERACTIONS:-500000}
     volumes:

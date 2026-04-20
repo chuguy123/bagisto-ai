@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     retrain_interval_hours: int = 6
     kafka_brokers: str = "kafka:29092"
     kafka_consumer_group: str = "recommendations"
-    kafka_retrain_threshold: int = 50
+    kafka_retrain_threshold: int = 5
     training_data_window_days: int = 90
     training_max_interactions: int = 500_000
 

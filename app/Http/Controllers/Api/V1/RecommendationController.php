@@ -7,6 +7,7 @@ use App\Models\UserBehavior;
 use App\Services\RecommendationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class RecommendationController extends Controller
 {
@@ -63,6 +64,37 @@ class RecommendationController extends Controller
             'data' => $this->hydrateProducts($productIds),
             'source' => $source,
         ]);
+    }
+
+    /**
+     * Flush all recommendation caches after model retraining.
+     * Called by the Python microservice via internal API.
+     */
+    public function flushCache(): JsonResponse
+    {
+        // Forget known cache keys using Cache facade (handles prefixing correctly)
+        $deleted = 0;
+
+        if (Cache::forget('recs:popular')) {
+            $deleted++;
+        }
+
+        $customerIds = UserBehavior::distinct()->pluck('customer_id');
+        foreach ($customerIds as $id) {
+            if (Cache::forget("recs:user:{$id}")) {
+                $deleted++;
+            }
+        }
+
+        // Also flush similar product caches
+        $productIds = UserBehavior::distinct()->whereNotNull('product_id')->pluck('product_id');
+        foreach ($productIds as $id) {
+            if (Cache::forget("recs:similar:{$id}")) {
+                $deleted++;
+            }
+        }
+
+        return response()->json(['status' => 'ok', 'deleted' => $deleted]);
     }
 
     /**

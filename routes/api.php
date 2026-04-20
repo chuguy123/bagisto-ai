@@ -30,4 +30,5 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::middleware('internal.api')->group(function () {
     Route::get('internal/interactions', [InteractionExportController::class, 'index']);
     Route::get('internal/products', [InteractionExportController::class, 'products']);
+    Route::post('internal/cache/flush-recommendations', [RecommendationController::class, 'flushCache']);
 });

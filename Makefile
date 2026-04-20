@@ -64,8 +64,8 @@ shell: ## Enter app container (sh)
 shell-nginx: ## Enter nginx container
 	$(DC) exec nginx sh
 
-shell-db: ## Open psql in postgres container
-	$(DC) exec postgres psql -U $${DB_USERNAME:-bagisto} -d $${DB_DATABASE:-bagisto}
+shell-db: ## Open MySQL CLI
+	$(DC) exec mysql mysql -u $${DB_USERNAME:-bagisto} -p$${DB_PASSWORD:-secret} $${DB_DATABASE:-bagisto}
 
 shell-redis: ## Open redis-cli
 	$(DC) exec redis redis-cli
@@ -119,6 +119,9 @@ cache-clear: ## Clear all caches
 key: ## Generate app key
 	$(APP) php artisan key:generate
 
+reindex: ## Reindex Elasticsearch (products for admin catalog)
+	$(APP) php artisan indexer:index
+
 horizon: ## Start Laravel Horizon (queue worker)
 	$(APP) php artisan horizon
 
@@ -145,8 +148,8 @@ logs-app: ## Tail app container logs
 logs-nginx: ## Tail nginx logs
 	$(DC) logs -f nginx
 
-logs-db: ## Tail postgres logs
-	$(DC) logs -f postgres
+logs-db: ## Tail MySQL logs
+	$(DC) logs -f mysql
 
 logs-horizon: ## Tail Horizon logs
 	$(DC) logs -f horizon
@@ -172,3 +175,17 @@ train-recommendations: ## Trigger LightFM model training
 
 shell-recommendations: ## Enter recommendations container
 	$(DC) exec recommendations sh
+
+# ============================================================
+# Demo / Presentation
+# ============================================================
+
+demo-user: ## Create demo user with behaviors: make demo-user PERSONA=tech_enthusiast [BEHAVIORS=15] [EMAIL=custom@mail.com]
+	$(APP) php artisan app:demo-user --persona=$${PERSONA:-tech_enthusiast} --behaviors=$${BEHAVIORS:-15} $${EMAIL:+--email=$$EMAIL}
+
+demo-interact: ## Add interactions in new category: make demo-interact EMAIL=demo@example.com CATEGORY=beauty COUNT=5
+	$(APP) php artisan app:demo-interact --email=$${EMAIL:-demo@example.com} --category=$${CATEGORY:-beauty} --count=$${COUNT:-5}
+
+demo-recs: ## Get recommendations for demo user (pass TOKEN=...)
+	@curl -s http://localhost:$${FORWARD_APP_PORT:-8000}/api/v1/recommendations?limit=10 \
+		-H "Authorization: Bearer $${TOKEN}" | python3 -m json.tool

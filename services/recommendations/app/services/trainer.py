@@ -9,6 +9,7 @@ from scipy.sparse import coo_matrix, csr_matrix
 from app.services.data_fetcher import data_fetcher
 from app.services.interaction_buffer import interaction_buffer
 from app.services.model_store import model_store
+from app.services.cache_invalidator import flush_laravel_recommendation_cache
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +185,9 @@ def train_model() -> dict[str, Any]:
     }
     model_store.save(model, mappings, item_features, metadata)
 
+    # Invalidate Laravel recommendation cache so users see fresh results
+    flush_laravel_recommendation_cache()
+
     # Drain buffer so buffered events don't trigger an unnecessary partial fit
     # (full retrain already includes all data from the DB)
     interaction_buffer.drain()
@@ -268,6 +272,9 @@ def partial_fit_from_buffer() -> dict[str, Any] | None:
         model_store.item_features,
         model_store.metadata,
     )
+
+    # Invalidate Laravel recommendation cache so users see fresh results
+    flush_laravel_recommendation_cache()
 
     duration = round(time.time() - start, 2)
     logger.info(f"Partial fit completed in {duration}s")
