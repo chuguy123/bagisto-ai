@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AiReportController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BehaviorController;
 use App\Http\Controllers\Api\V1\InteractionExportController;
@@ -31,4 +32,10 @@ Route::middleware('internal.api')->group(function () {
     Route::get('internal/interactions', [InteractionExportController::class, 'index']);
     Route::get('internal/products', [InteractionExportController::class, 'products']);
     Route::post('internal/cache/flush-recommendations', [RecommendationController::class, 'flushCache']);
+
+    // Analysis reports (Task 7). Behind the internal key, not customer Sanctum
+    // tokens: these carry the shop's sales figures, and every registered
+    // customer holds a Sanctum token.
+    Route::get('internal/ai/reports', [AiReportController::class, 'index']);
+    Route::get('internal/ai/reports/{id}', [AiReportController::class, 'show']);
 });
