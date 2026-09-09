@@ -75,13 +75,21 @@ def test_popular_items(sample_interactions, sample_products):
         assert result["product_ids"] == [10, 30, 20, 40, 50]
 
 
-def test_no_model_returns_empty():
-    # Reset global store
+def test_no_model_returns_empty(tmp_path):
+    # Blanking the private fields is not enough: every ModelStore property lazily
+    # reloads from model_dir, so a trained model left on the volume by an earlier
+    # test (or by the running service) would be pulled straight back in. Point the
+    # store at an empty directory for the duration of the test.
+    original_dir = model_store.model_dir
+    model_store.model_dir = str(tmp_path)
     model_store._model = None
     model_store._mappings = None
     model_store._item_features = None
     model_store._metadata = None
 
-    result = get_user_recommendations(customer_id=1, n=5)
+    try:
+        result = get_user_recommendations(customer_id=1, n=5)
+    finally:
+        model_store.model_dir = original_dir
     assert result["source"] == "popular"
     assert result["product_ids"] == []

@@ -242,6 +242,14 @@ services:
       KAFKA_RETRAIN_THRESHOLD: ${KAFKA_RETRAIN_THRESHOLD:-5}
       TRAINING_DATA_WINDOW_DAYS: ${TRAINING_DATA_WINDOW_DAYS:-90}
       TRAINING_MAX_INTERACTIONS: ${TRAINING_MAX_INTERACTIONS:-500000}
+      # 0 = measured sweet spot (4), capped by the container's CPUs. More is worse:
+      # on S6 fit takes 21.3s at 2 threads, 15.8s at 4, 29.7s at 10 — WARP's lock-free
+      # updates start fighting over cache lines. See docs/BENCHMARK_RECS.md.
+      TRAINING_NUM_THREADS: ${TRAINING_NUM_THREADS:-0}
+    # Training memory grows linearly with the interaction count (~535 B per
+    # aggregated interaction) on top of ~1 GB of resident model and buffers.
+    # An explicit cap turns a runaway dataset into a clear OOM instead of swap.
+    mem_limit: 4g
     volumes:
       - recommendations_models:/app/models
     depends_on:

@@ -15,7 +15,9 @@ class SeedRealisticStore extends Command
         {--products=1000 : Number of products to create}
         {--customers=50 : Number of test customers to create}
         {--behaviors=8000 : Number of behavior records to generate}
-        {--fresh : Delete existing seed data before creating new}';
+        {--fresh : Delete existing seed data before creating new}
+        {--lean : Skip product_attribute_values / inventories / price_indices / channels (faster, but products will not be visible in storefront — sufficient for recommender training)}
+        {--quiet-bench : Suppress progress bars (for benchmark runs)}';
 
     protected $description = 'Seed store with realistic products, customers, and behavior data for AI recommendations training';
 
@@ -464,14 +466,21 @@ class SeedRealisticStore extends Command
         'checkbox'    => 'text_value',
     ];
 
+    private bool $lean = false;
+    private bool $quietBench = false;
+
     public function handle(): int
     {
         $productCount = (int) $this->option('products');
         $customerCount = (int) $this->option('customers');
         $behaviorCount = (int) $this->option('behaviors');
+        $this->lean = (bool) $this->option('lean');
+        $this->quietBench = (bool) $this->option('quiet-bench');
 
         $this->info("=== Seeding Realistic Store ===");
-        $this->info("Products: {$productCount} | Customers: {$customerCount} | Behaviors: {$behaviorCount}");
+        $this->info("Products: {$productCount} | Customers: {$customerCount} | Behaviors: {$behaviorCount}"
+            . ($this->lean ? ' | lean=on' : '')
+            . ($this->quietBench ? ' | quiet=on' : ''));
         $this->newLine();
 
         if ($this->option('fresh')) {
@@ -715,8 +724,8 @@ class SeedRealisticStore extends Command
         $priceIndicesBatch = [];
         $categoriesBatch = [];
 
-        $bar = $this->output->createProgressBar($targetCount);
-        $bar->start();
+        $bar = $this->quietBench ? null : $this->output->createProgressBar($targetCount);
+        $bar?->start();
 
         for ($i = 0; $i < $targetCount; $i++) {
             // Pick template (cycle through, with variation)
@@ -797,7 +806,7 @@ class SeedRealisticStore extends Command
                 'parent_cat'    => $leafToParent[$catName] ?? $catName,
             ];
 
-            $bar->advance();
+            $bar?->advance();
 
             // Batch insert every 500 products
             if (count($productsBatch) >= 500 || $i === $targetCount - 1) {
@@ -811,7 +820,7 @@ class SeedRealisticStore extends Command
             }
         }
 
-        $bar->finish();
+        $bar?->finish();
         $this->newLine();
 
         // Build final product map with IDs
@@ -865,6 +874,30 @@ class SeedRealisticStore extends Command
 
             $flat['product_id'] = $productId;
             $flatWithIds[] = $flat;
+
+            // Categories — leaf + parent (always, trainer needs item_features)
+            foreach ($productMap as $pm) {
+                if ($pm['sku'] === $flat['sku']) {
+                    $prodCategories[] = [
+                        'product_id'  => $productId,
+                        'category_id' => $pm['cat_id'],
+                    ];
+                    $parentCat = $pm['parent_cat'];
+                    if (isset($categoryMap[$parentCat]) && $categoryMap[$parentCat] !== $pm['cat_id']) {
+                        $prodCategories[] = [
+                            'product_id'  => $productId,
+                            'category_id' => $categoryMap[$parentCat],
+                        ];
+                    }
+                    break;
+                }
+            }
+
+            // Lean mode: skip storefront-only tables. The recommender only needs
+            // products + product_flat (status=1) + product_categories.
+            if ($this->lean) {
+                continue;
+            }
 
             // Attribute values
             $attrMap = [
@@ -953,27 +986,6 @@ class SeedRealisticStore extends Command
                 ];
             }
 
-            // Categories — leaf + parent
-            $metaIdx = count($flatWithIds) - 1;
-            $batchMeta = $productsBatch[$idx] ?? null;
-            // Find the matching product map entry by SKU
-            foreach ($productMap as $pm) {
-                if ($pm['sku'] === $flat['sku']) {
-                    $prodCategories[] = [
-                        'product_id'  => $productId,
-                        'category_id' => $pm['cat_id'],
-                    ];
-                    // Also assign to parent category
-                    $parentCat = $pm['parent_cat'];
-                    if (isset($categoryMap[$parentCat]) && $categoryMap[$parentCat] !== $pm['cat_id']) {
-                        $prodCategories[] = [
-                            'product_id'  => $productId,
-                            'category_id' => $categoryMap[$parentCat],
-                        ];
-                    }
-                    break;
-                }
-            }
         }
 
         // Batch insert all related tables
@@ -1083,7 +1095,7 @@ class SeedRealisticStore extends Command
         $now = Carbon::now();
         $stats = ['total' => 0, 'by_type' => []];
         $batch = [];
-        $batchSize = 500;
+        $batchSize = 2000;
 
         // Group products by category name for fast lookup
         $productsByCategory = [];
@@ -1097,8 +1109,8 @@ class SeedRealisticStore extends Command
             return ['total' => 0, 'by_type' => []];
         }
 
-        $bar = $this->output->createProgressBar($count);
-        $bar->start();
+        $bar = $this->quietBench ? null : $this->output->createProgressBar($count);
+        $bar?->start();
 
         for ($i = 0; $i < $count; $i++) {
             // Pick a random customer
@@ -1151,7 +1163,7 @@ class SeedRealisticStore extends Command
                 $batch = [];
             }
 
-            $bar->advance();
+            $bar?->advance();
         }
 
         // Flush remaining
@@ -1159,7 +1171,7 @@ class SeedRealisticStore extends Command
             DB::table('user_behaviors')->insert($batch);
         }
 
-        $bar->finish();
+        $bar?->finish();
         $this->newLine();
 
         return $stats;
