@@ -7,6 +7,8 @@ use App\Listeners\OrderPlacedListener;
 use App\Listeners\RecordCartAddBehavior;
 use App\Listeners\RecordPurchaseBehavior;
 use App\Listeners\RecordWishlistBehavior;
+use App\Services\Ai\OpenAiAnalyst;
+use App\Services\Contracts\AiAnalystInterface;
 use App\Services\Contracts\TelegramServiceInterface;
 use App\Services\TelegramService;
 use Barryvdh\Debugbar\Facades\Debugbar;
@@ -56,6 +58,7 @@ class AppServiceProvider extends ServiceProvider
         Event::listen('checkout.cart.add.after', RecordCartAddBehavior::class);
 
         $this->app->singleton(TelegramServiceInterface::class, TelegramService::class);
+        $this->app->singleton(AiAnalystInterface::class, OpenAiAnalyst::class);
         $this->app->singleton(KafkaProducer::class);
     }
 }
