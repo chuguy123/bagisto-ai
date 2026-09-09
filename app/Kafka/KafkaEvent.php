@@ -28,6 +28,7 @@ enum KafkaEvent: string
     case ProductReviewed = 'product.reviewed';
     case ProductPurchased = 'product.purchased';
     case ProductWishlisted = 'product.wishlisted';
+    case ProductUpdated = 'product.updated';
 
     // --- Users ---
     case UserRegistered = 'user.registered';
@@ -48,7 +49,8 @@ enum KafkaEvent: string
             self::ProductViewed,
             self::ProductReviewed,
             self::ProductPurchased,
-            self::ProductWishlisted => KafkaTopic::Products,
+            self::ProductWishlisted,
+            self::ProductUpdated => KafkaTopic::Products,
 
             self::UserRegistered,
             self::UserLoggedIn => KafkaTopic::Users,

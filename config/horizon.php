@@ -81,12 +81,27 @@ return [
                 'tries'        => 1,
                 'timeout'      => 60,
             ],
+
+            /*
+             * Deliberately one process. The OpenAI account is rate limited, and
+             * parallel workers would spend the run budget on 429 retries instead
+             * of on analysis. The timeout allows for a slow completion plus the
+             * job's own backoff.
+             */
+            'supervisor-ai' => [
+                'connection'   => 'redis',
+                'queue'        => ['ai'],
+                'balance'      => 'simple',
+                'processes'    => 1,
+                'tries'        => 3,
+                'timeout'      => 120,
+            ],
         ],
 
         'local' => [
             'supervisor-local' => [
                 'connection'   => 'redis',
-                'queue'        => ['default', 'notifications', 'kafka'],
+                'queue'        => ['default', 'notifications', 'kafka', 'ai'],
                 'balance'      => 'simple',
                 'processes'    => 3,
                 'tries'        => 3,

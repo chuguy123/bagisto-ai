@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Kafka\KafkaProducer;
 use App\Listeners\OrderPlacedListener;
+use App\Listeners\PublishProductUpdated;
 use App\Listeners\RecordCartAddBehavior;
 use App\Listeners\RecordPurchaseBehavior;
 use App\Listeners\RecordWishlistBehavior;
@@ -56,6 +57,10 @@ class AppServiceProvider extends ServiceProvider
         Event::listen('checkout.order.save.after', RecordPurchaseBehavior::class);
         Event::listen('customer.wishlist.create.after', RecordWishlistBehavior::class);
         Event::listen('checkout.cart.add.after', RecordCartAddBehavior::class);
+
+        // Product copy changed -> Kafka -> queued re-grade. The job checks the
+        // content hash, so an edit that left the text alone costs nothing.
+        Event::listen('catalog.product.update.after', PublishProductUpdated::class);
 
         $this->app->singleton(TelegramServiceInterface::class, TelegramService::class);
         $this->app->singleton(AiAnalystInterface::class, OpenAiAnalyst::class);
