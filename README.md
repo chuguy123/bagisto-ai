@@ -1,176 +1,104 @@
-<p align="center">
-  <a href="http://www.bagisto.com">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bagisto/temp-media/0b0984778fae92633f57e625c5494ead1fe320c3/dark-logo-P5H7MBtx.svg">
-      <source media="(prefers-color-scheme: light)" srcset="https://bagisto.com/wp-content/themes/bagisto/images/logo.png">
-      <img src="https://bagisto.com/wp-content/themes/bagisto/images/logo.png" alt="Bagisto logo">
-    </picture>
-  </a>
-</p>
+# Bagisto AI — real-time personalized recommendations for e-commerce
+
+An event-driven recommendation system built on top of [Bagisto](https://bagisto.com) (Laravel 11 + Vue). Customer behavior is streamed through **Kafka** to a **Python / FastAPI** ML microservice that learns from it and serves "Recommended for you" and "Similar products" blocks to the storefront in near real time.
+
+> Built end-to-end by me — from the event pipeline and ML service to the Laravel API, caching, Docker environment and tests. Developed in an AI-assisted workflow (Claude Code + Laravel Boost MCP, see [`AGENTS.md`](AGENTS.md)) with every change reviewed and covered by tests.
+
+## What it does
+
+- Tracks customer behavior — product views, add-to-cart, purchases, wishlist.
+- Streams events through Kafka (`products`, `cart`, `orders` topics) to the recommendation service.
+- Learns continuously with the **LightFM** hybrid model:
+  - **Partial fit** (fast path, seconds) when buffered events only involve known users and products;
+  - **Full retrain** when new users or products appear, plus a scheduled full retrain every 6 hours.
+- Invalidates Laravel's recommendation cache after training, so the storefront shows updated results right away.
+- Falls back to popular products for new users without history (cold start).
+- Shows recommendations on the homepage ("Recommended for you") and product page ("Similar products").
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Customer actions] --> L[Laravel / Bagisto<br/>event listeners]
+    L --> DB[(MySQL<br/>user_behaviors)]
+    L -->|async via queue| K[Kafka]
+    K --> C[Python service<br/>aiokafka consumer]
+    C --> B[(Redis buffer)]
+    B -->|threshold reached| T{All IDs known?}
+    T -->|yes| P[Partial fit]
+    T -->|no| F[Full retrain]
+    S[Scheduler, every 6h] --> F
+    F -->|fetch via internal API| L
+    P & F --> M[(Model store)]
+    P & F -->|flush cache| L
+    M --> R[FastAPI endpoints]
+    L -->|/api/v1/recommendations| R
+    L --> UI[Storefront carousels]
+```
+
+Detailed diagrams (training decision flow, data flow): [`docs/recommendations-architecture.md`](docs/recommendations-architecture.md).
+
+## Key engineering decisions
+
+| Problem | Solution |
+|---|---|
+| Retraining on every event is too expensive | Events are buffered in Redis; training starts only after a threshold, with a lock so only one training runs at a time |
+| Full retrain is slow, but new users/products need it | Partial fit (`fit_partial`, 10 epochs) for known IDs; full retrain (30 epochs) only when new IDs appear |
+| Training data grows forever | Training window of 90 days, max 500K interactions; `behaviors:prune` artisan command removes rows older than 180 days |
+| Stale recommendations in cache | The Python service calls an internal Laravel endpoint to flush the recommendation cache after each training |
+| Cold start | Popular-products fallback for users without history |
+| Security between services | Internal API protected by a service key; customer API via Laravel Sanctum tokens |
+
+## Tech stack
+
+**Backend:** PHP 8.3, Laravel 11, Bagisto, Sanctum, Horizon (queues), Octane, MySQL, Redis, Elasticsearch
+**ML service:** Python, FastAPI, LightFM, aiokafka, APScheduler, Pydantic
+**Infrastructure:** Docker Compose (app, nginx, MySQL, Redis, Horizon, scheduler, Kafka, Zookeeper, Kafka UI, Elasticsearch, recommendation service), Makefile
+**Frontend:** Vue.js (Bagisto storefront)
+**Testing:** Pest / PHPUnit (API feature tests), pytest (Kafka consumer, buffer, training, partial fit, recommendations)
+**Extras:** Telegram notifications, abandoned-cart reminders with caching
+
+## API
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/v1/auth/token` | Get a Sanctum token |
+| GET/POST | `/api/v1/behaviors` | Read / record customer behavior |
+| GET | `/api/v1/recommendations` | Personal recommendations |
+| GET | `/api/v1/recommendations/similar/{productId}` | Similar products |
+| GET | `/api/v1/internal/interactions`, `/internal/products` | Training data export for the ML service |
+| POST | `/api/v1/internal/cache/flush-recommendations` | Cache invalidation after training |
+
+ML service: `GET /recommendations/{customer_id}`, `GET /similar/{product_id}`, `GET /popular`, `POST /train`, `GET /health`.
+
+## Run locally
+
+```bash
+make setup     # build images, start all containers, build frontend
+make help      # list all available commands
+```
+
+Demo data and interactions:
+
+```bash
+make artisan cmd="app:seed-realistic-store"   # products, customers, behavior history
+make artisan cmd="app:demo-user"              # demo customer profile
+make artisan cmd="app:demo-interact"          # simulate interactions and watch recommendations update
+```
+
+Kafka UI is available for inspecting topics.
+
+## Tests
+
+```bash
+make test                                   # Laravel feature tests (Pest)
+docker compose exec recommendations pytest  # ML service tests
+```
+
+## AI-assisted development
+
+The project was developed with Claude Code. [`AGENTS.md`](AGENTS.md) contains the rules and context for AI agents (Laravel Boost guidelines, MCP tools, testing conventions). The workflow: break a task into steps, give the agent project context and rules, review every generated change, and verify it with tests before merging.
+
+---
 
-<p align="center">
-    <a href="https://packagist.org/packages/bagisto/bagisto"><img src="https://poser.pugx.org/bagisto/bagisto/d/total.svg" alt="Total Downloads"></a>
-    <a href="https://packagist.org/packages/bagisto/bagisto"><img src="https://poser.pugx.org/bagisto/bagisto/v/stable.svg" alt="Latest Stable Version"></a>
-    <a href="https://packagist.org/packages/bagisto/bagisto"><img src="https://poser.pugx.org/bagisto/bagisto/license.svg" alt="License"></a>
-    <a href="#backers"><img src="https://opencollective.com/bagisto/backers/badge.svg" alt="Backers on Open Collective"></a>
-    <a href="#sponsors"><img src="https://opencollective.com/bagisto/sponsors/badge.svg" alt="Sponsors on Open Collective"></a>
-    <a href="https://www.codetriage.com/bagisto/bagisto"><img src="https://www.codetriage.com/bagisto/bagisto/badges/users.svg" alt="Open Source Helpers"></a>
-</p>
-
-<p align="center">
-    <a href="https://twitter.com/intent/follow?screen_name=bagistoshop"><img src="https://img.shields.io/twitter/follow/bagistoshop?style=social"></a>
-    <a href="https://www.youtube.com/channel/UCbrfqnhyiDv-bb9QuZtonYQ"><img src="https://img.shields.io/youtube/channel/subscribers/UCbrfqnhyiDv-bb9QuZtonYQ?style=social"></a>
-</p>
-
-<p align="center">
-    ➡️ <a href="https://bagisto.com/en/">Website</a> | <a href="https://devdocs.bagisto.com/">Documentation</a> | <a href="https://devdocs.bagisto.com/2.3/introduction/installation.html#installation">Installation Guide</a> | <a href="https://devdocs.bagisto.com/2.3/introduction/docker.html">Docker Installation</a>  | <a href="https://forums.bagisto.com/">Forums</a> | <a href="https://www.facebook.com/groups/bagisto/">Community</a> ⬅️
-</p>
-
-
-<p align="center" style="display: inline;">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/ar.svg" alt="Arabic" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/de.svg" alt="German" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/us.svg" alt="English" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/es.svg" alt="Spanish" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/ir.svg" alt="Persian" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/it.svg" alt="Italian" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/nl.svg" alt="Dutch" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/pl.svg" alt="Polish" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/pt.svg" alt="Portuguese" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/tr.svg" alt="Turkish" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/eg.svg" alt="Egyptian" width="24" height="24">
-    <img class="flag-img" src="https://flagicons.lipis.dev/flags/4x3/cn.svg" alt="Chinese" width="24" height="24">
-</p>
-
-<a href="https://www.youtube.com/watch?v=OHbte7hdxYU">
-    <img class="flag-img" src="https://raw.githubusercontent.com/bagisto/temp-media/master/bagisto-featured.png" alt="Chinese" width="100%">
-</a>
-
-# Introduction
-
-Bagisto is an opensource [laravel eCommerce](https://www.bagisto.com/) framework built on some of the hottest technologies such as [Laravel](https://laravel.com/) (a [PHP](https://secure.php.net/) framework) and [Vue.js](https://vuejs.org/) a progressive Javascript framework.
-
-Bagisto can help you cut down your time, cost, and workforce for building online stores or migrating from physical stores to the ever-demanding online world. Your business—whether small or huge—can benefit. The best part, it's straightforward to set it up!
-
-![Repo Stats](https://raw.githubusercontent.com/bagisto/temp-media/master/stats.webp)
-
-# Getting Started
-
-![Getting Started](https://raw.githubusercontent.com/bagisto/temp-media/master/geting-starded.png)
-
-[Install Bagisto](https://devdocs.bagisto.com/2.3/introduction/installation.html#install-using-gui-installer) with or without Composer (Check [Requirement Details](https://bagisto.com/en/download/))
-
-Follow the [Getting Started with Bagisto](https://www.youtube.com/watch?v=s_DhQrjK8Tw&list=PLe30vg_FG4OS3BU8rHUKQZ2mnX45xwSMc) Tutorial
-
-You can browse through the Free [Live Demo](https://demo.bagisto.com/)
-
-## ☁️ Cloud Installation via Amazon AMI
-
-You can also deploy Bagisto quickly using our pre-configured Amazon Machine Image (AMI) available on the AWS Marketplace:
-
-👉 [**Launch Bagisto on AWS**](https://aws.amazon.com/marketplace/pp/prodview-r3xv62axcqkpa)
-
-This AMI allows you to get started with Bagisto on a cloud environment without manual setup. Ideal for scalable production or testing environments.
-
-# Accelerate Your Online Store Launch with the Bagisto Starter Pack!
-
-Empower your e-commerce journey with the [Bagisto Starter Pack](https://store.webkul.com/bagisto-starter-pack.html), streamlining setup and integration for a seamless online store launch. Get ready to unlock success in the digital marketplace! 
-
-# Open Source B2B eCommerce Platform
-
-The [B2B eCommerce Platform](https://bagisto.com/en/b2b-commerce-platform/) enhances your Bagisto store with advanced Business-to-Business (B2B) features. It enables company-based purchasing, multi-user access, quote negotiation, and procurement management — empowering businesses to handle B2B workflows efficiently within a single platform.
-
-![Bagisto B2B Ecommerce Image](https://github.com/bagisto/temp-media/blob/master/intro-banner.webp)
-
-# Multi Vendor Marketplace
-
-[Multi Vendor Marketplace](https://bagisto.com/en/laravel-multi-vendor-marketplace/) transforms a standard store into a complete marketplace, allowing the admin to manage sellers, commissions, product approvals, and order handling, while giving vendors a dedicated dashboard to manage their catalog, orders, and transactions.
-
-![Multi Vendor Marketplace Image](https://github.com/bagisto/temp-media/blob/master/multi-vendor-marketplace.webp)
-
-# Multi Tenant eCommerce
-
-[Multi Tenant eCommerce](https://bagisto.com/en/laravel-multi-tenant-saas/) in Bagisto allows businesses to build a SaaS-based marketplace platform where multiple vendors or merchants can create and manage their own individual stores under a single system.
-
-![Multi Tenant eCommerce Image](https://github.com/bagisto/temp-media/blob/master/multi-tenant.webp)
-
-# POS 
-
-[Point of Sale](https://bagisto.com/en/laravel-pos/) system manages retail operations efficiently, handling inventory management and fast customer checkout for your store.
-
-![POS Image](https://github.com/bagisto/temp-media/blob/master/pos.webp)
-
-# Headless Commerce
-
-The power of headless laravel commerce now comes to Bagisto enabling you to experience seamless and easily scalable storefront performance. Backed by some of the hottest tech stacks, Bagisto commerce can now be used to build powerful headless commerce solutions offering blazing-fast speed and easy customization powered by Next.js
-
-## Next.js Commerce
-
-![Next.js Logo](https://raw.githubusercontent.com/bagisto/temp-media/master/next.png)
-
-Develop and deploy your next headless commerce storefronts with Next JS and Bagisto: [https://github.com/bagisto/nextjs-commerce](https://github.com/bagisto/nextjs-commerce)
-
-# Open Source Mobile eCommerce
-
-Revolutionize Your Online Store with Bagisto's Open Source eCommerce Mobile 
-
-![Mobile View Example Screens](https://raw.githubusercontent.com/bagisto/temp-media/master/open-source-ecommerce-mobile.png)
-
-Mobile eCommerce powered by Flutter & Laravel: https://github.com/bagisto/opensource-ecommerce-mobile-app
-
-# AI Powered eCommerce
-
-You can integrate popular large language models like GPT-5, Gemini 3, Mistral, and LLaMA 4, Grok (xAI),GLM 4.6,Kimi-K2, Qwen 3, Deepseek etc to build [AI-powered eCommerce](https://bagisto.com/en/extensions/laravel-chatbot-using-openai-chatgpt-llm/) applications with Bagisto. Some of the popular use cases where you can make use of LLMs to build AI apps are chatbot, automated product descriptions, customer support, search, and recommendations.
-
-![AI Powered eCommerce Examples](https://raw.githubusercontent.com/bagisto/temp-media/master/ai_powered_ecommerce.png)
-
-You can incorporate LLM API with your bagisto applications to send and receive queries and ensure proper error handling and rate limiting to prevent overuse of the API
-
-# Decentralised eCommerce
-
-Build [decentralised applications](https://bagisto.com/en/services/blockchain-commerce/) with Bagisto on popular blockchains like Ethereum and Solana by integrating smart contracts with the eCommerce platform. You can have decentralised marketplaces, [NFT marketplaces](https://bagisto.com/en/nft-marketplace/), and decentralised e-signing with the laravel eCommerce system.
-
-![Decentralized Ecommerce Example Screens](https://raw.githubusercontent.com/bagisto/temp-media/master/decentralised-ecommerce.png)
-
-# Commerce For Every Need
-
-![Commerce Store Examples](https://raw.githubusercontent.com/bagisto/temp-media/master/every-need.png)
-
-With Bagisto, you can easily create use cases for various commerce needs like Marketplaces, PWA, Native Mobile Apps, Multi-Tenants systems, Blockchain and many more.
-
-# Built In Extensions
-
-![200+ Prebuilt Extensions](https://raw.githubusercontent.com/bagisto/temp-media/master/built_in_extension.png)
-
-Make use of 100+ Bagisto pre-built extensions from [Bagisto Extension Markeptlace](https://bagisto.com/en/extensions/)
-
-# Community
-
-![Forum and Facebook Communities](https://raw.githubusercontent.com/bagisto/temp-media/master/community.png)
-
-Get Bagisto support on [Facebook Group](https://www.facebook.com/groups/bagisto) and [Forum](https://forums.bagisto.com/)
-Would like to help us build the most developer-friendly E-Commerce platform? Start by reading our [Contributing Guide](https://github.com/bagisto/bagisto/blob/master/.github/CONTRIBUTING.md)!
-
-# License
-Bagisto is a fully open-source Laravel eCommerce framework that will always remain free under the [MIT License](https://github.com/bagisto/bagisto/blob/2.3/LICENSE).
-
-# Security Vulnerabilities
-If you think that you have found a security issue in Bagisto, please do not use the issue tracker and do not post it publicly. Instead, all security issues must be sent to [mailto:support@bagisto.com](mailto:support@bagisto.com).
-
-# Contributors
-
-This project is on [Open Collective](https://opencollective.com/bagisto), and it exists thanks to the people who contribute.
-
-<a href="https://github.com/bagisto/bagisto/graphs/contributors"><img src="https://opencollective.com/bagisto/contributors.svg?width=890&button=false"/></a>
-
-# Backers
-
-Thank you to all our backers! 🙏
-
-<a href="https://opencollective.com/bagisto" target="_blank"><img src="https://opencollective.com/bagisto/backers.svg?width=890"></a>
-
-# Sponsors
-
-Support this project by becoming a sponsor. Your logo will show up here with a link to your website.
-
-<a href="https://opencollective.com/bagisto" target="_blank"><img src="https://opencollective.com/bagisto/sponsors.svg?width=890&isActive=true"></a>
+Based on [Bagisto](https://github.com/bagisto/bagisto) (MIT License).
