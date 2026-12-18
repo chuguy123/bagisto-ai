@@ -7,6 +7,10 @@ An AI layer for an online store built on top of [Bagisto](https://bagisto.com) (
 
 > Built end-to-end by me — from the event pipeline and ML service to the Laravel API, caching, Docker environment and tests. Developed in an AI-assisted workflow (Claude Code + Laravel Boost MCP, see [`AGENTS.md`](AGENTS.md)) with every change reviewed and covered by tests.
 
+<p align="center">
+  <img src="docs/images/recommendations.png" alt="&quot;Recommended for you&quot; carousel for a customer interested in electronics" width="800">
+</p>
+
 ## What it does
 
 - Tracks customer behavior — product views, add-to-cart, purchases, wishlist.
