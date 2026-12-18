@@ -26,23 +26,40 @@ def test_fetch_interactions_single_page():
     assert result[0]["customer_id"] == 1
 
 
-def test_fetch_interactions_multiple_pages():
+def test_fetch_interactions_makes_one_unpaginated_request():
+    """Pagination was deliberately removed.
+
+    The export endpoint aggregates with GROUP BY, so every extra page re-ran the
+    full aggregation with a new OFFSET — quadratic in the number of pages. The
+    endpoint streams the whole set in one response instead; this pins that down
+    so pagination cannot creep back in.
+    """
     fetcher = DataFetcher()
-    page1_data = [{"customer_id": 1, "product_id": 10, "weight": 5.0}]
-    page2_data = [{"customer_id": 2, "product_id": 20, "weight": 3.0}]
+    rows = [
+        {"customer_id": 1, "product_id": 10, "weight": 5.0},
+        {"customer_id": 2, "product_id": 20, "weight": 3.0},
+    ]
 
-    page1_resp = MagicMock()
-    page1_resp.raise_for_status = MagicMock()
-    page1_resp.json.return_value = {"data": page1_data, "last_page": 2, "current_page": 1}
-
-    page2_resp = MagicMock()
-    page2_resp.raise_for_status = MagicMock()
-    page2_resp.json.return_value = {"data": page2_data, "last_page": 2, "current_page": 2}
-
-    with patch("app.services.data_fetcher.httpx.get", side_effect=[page1_resp, page2_resp]):
+    with patch("app.services.data_fetcher.httpx.get", return_value=_mock_response(rows)) as mock_get:
         result = fetcher.fetch_interactions()
 
     assert len(result) == 2
+    assert mock_get.call_count == 1
+    params = mock_get.call_args.kwargs["params"]
+    assert "page" not in params
+    assert "per_page" not in params
+
+
+def test_fetch_products_makes_one_unpaginated_request():
+    fetcher = DataFetcher()
+    products = [{"id": 10, "category_ids": [1]}, {"id": 20, "category_ids": [2]}]
+
+    with patch("app.services.data_fetcher.httpx.get", return_value=_mock_response(products)) as mock_get:
+        result = fetcher.fetch_products()
+
+    assert len(result) == 2
+    assert mock_get.call_count == 1
+    assert "params" not in mock_get.call_args.kwargs
 
 
 def test_fetch_products():

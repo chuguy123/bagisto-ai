@@ -1,15 +1,29 @@
 import logging
+import resource
+import sys
 import time
+import tracemalloc
 from typing import Any
 
 import numpy as np
 from lightfm import LightFM
 from scipy.sparse import coo_matrix, csr_matrix
 
+from app.config import settings
 from app.services.data_fetcher import data_fetcher
 from app.services.interaction_buffer import interaction_buffer
 from app.services.model_store import model_store
 from app.services.cache_invalidator import flush_laravel_recommendation_cache
+
+
+def _peak_rss_mb() -> float:
+    """Return peak resident set size in MB (process-wide, monotonic non-decreasing).
+
+    macOS reports ru_maxrss in bytes; Linux reports it in kilobytes.
+    """
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    divisor = 1024 * 1024 if sys.platform == "darwin" else 1024
+    return round(rss / divisor, 1)
 
 logger = logging.getLogger(__name__)
 
@@ -132,21 +146,30 @@ def _compute_popular_items(
 
 def train_model() -> dict[str, Any]:
     """Full retrain: fetch all data from API, build model from scratch."""
+    tracemalloc.start()
     start = time.time()
+    phase: dict[str, float] = {}
 
     logger.info("Fetching interactions from API...")
+    t0 = time.time()
     interactions = data_fetcher.fetch_interactions()
+    phase["fetch_interactions_ms"] = round((time.time() - t0) * 1000, 1)
     if not interactions:
+        tracemalloc.stop()
         raise ValueError("No interactions found — cannot train model")
 
     logger.info("Fetching products...")
+    t0 = time.time()
     products = data_fetcher.fetch_products()
+    phase["fetch_products_ms"] = round((time.time() - t0) * 1000, 1)
 
     # Build matrices
     logger.info("Building mappings and matrices...")
+    t0 = time.time()
     mappings = _build_mappings(interactions, products)
     interaction_matrix = _build_interaction_matrix(interactions, mappings)
     item_features = _build_item_features(products, mappings)
+    phase["build_ms"] = round((time.time() - t0) * 1000, 1)
 
     n_users = len(mappings["user_ids"])
     n_items = len(mappings["product_ids"])
@@ -164,16 +187,20 @@ def train_model() -> dict[str, Any]:
         user_alpha=1e-6,
         max_sampled=10,
     )
+    t0 = time.time()
     model.fit(
         interaction_matrix,
         item_features=item_features,
         epochs=30,
-        num_threads=2,
+        num_threads=settings.num_threads,
         verbose=True,
     )
+    phase["fit_ms"] = round((time.time() - t0) * 1000, 1)
 
     # Compute popular items for fallback
+    t0 = time.time()
     popular_items = _compute_popular_items(interactions)
+    phase["popular_ms"] = round((time.time() - t0) * 1000, 1)
 
     # Save
     metadata = {
@@ -183,7 +210,9 @@ def train_model() -> dict[str, Any]:
         "n_categories": len(mappings["category_ids"]),
         "popular_items": popular_items,
     }
+    t0 = time.time()
     model_store.save(model, mappings, item_features, metadata)
+    phase["save_ms"] = round((time.time() - t0) * 1000, 1)
 
     # Invalidate Laravel recommendation cache so users see fresh results
     flush_laravel_recommendation_cache()
@@ -193,6 +222,8 @@ def train_model() -> dict[str, Any]:
     interaction_buffer.drain()
 
     duration = round(time.time() - start, 2)
+    _, tm_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
     logger.info(f"Full retrain completed in {duration}s")
 
     return {
@@ -202,6 +233,9 @@ def train_model() -> dict[str, Any]:
         "n_categories": len(mappings["category_ids"]),
         "duration_seconds": duration,
         "mode": "full",
+        **phase,
+        "tracemalloc_peak_mb": round(tm_peak / (1024 * 1024), 1),
+        "process_peak_rss_mb": _peak_rss_mb(),
     }
 
 
@@ -246,41 +280,57 @@ def partial_fit_from_buffer() -> dict[str, Any] | None:
         return train_model()
 
     # All IDs known — partial fit
+    tracemalloc.start()
     start = time.time()
+    phase: dict[str, float] = {}
     logger.info(f"Partial fit on {len(buffered)} buffered interactions")
 
+    t0 = time.time()
     interaction_matrix = _build_interaction_matrix(buffered, mappings)
+    phase["build_ms"] = round((time.time() - t0) * 1000, 1)
 
+    t0 = time.time()
     model_store.model.fit_partial(
         interaction_matrix,
         item_features=model_store.item_features,
         epochs=10,
-        num_threads=2,
+        num_threads=settings.num_threads,
         verbose=False,
     )
+    phase["fit_ms"] = round((time.time() - t0) * 1000, 1)
 
     # Update popular items with new data
+    t0 = time.time()
     all_interactions = data_fetcher.fetch_interactions()
+    phase["fetch_interactions_ms"] = round((time.time() - t0) * 1000, 1)
+
     popular_items = _compute_popular_items(all_interactions)
     model_store.metadata["popular_items"] = popular_items
     model_store.metadata["n_interactions"] += interaction_matrix.nnz
 
     # Persist updated model
+    t0 = time.time()
     model_store.save(
         model_store.model,
         mappings,
         model_store.item_features,
         model_store.metadata,
     )
+    phase["save_ms"] = round((time.time() - t0) * 1000, 1)
 
     # Invalidate Laravel recommendation cache so users see fresh results
     flush_laravel_recommendation_cache()
 
     duration = round(time.time() - start, 2)
+    _, tm_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
     logger.info(f"Partial fit completed in {duration}s")
 
     return {
         "n_new_interactions": interaction_matrix.nnz,
         "duration_seconds": duration,
         "mode": "partial",
+        **phase,
+        "tracemalloc_peak_mb": round(tm_peak / (1024 * 1024), 1),
+        "process_peak_rss_mb": _peak_rss_mb(),
     }

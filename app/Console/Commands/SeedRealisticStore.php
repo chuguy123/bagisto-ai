@@ -15,7 +15,10 @@ class SeedRealisticStore extends Command
         {--products=1000 : Number of products to create}
         {--customers=50 : Number of test customers to create}
         {--behaviors=8000 : Number of behavior records to generate}
-        {--fresh : Delete existing seed data before creating new}';
+        {--orders=0 : Turn recorded purchase behaviours into real orders (0 = skip)}
+        {--fresh : Delete existing seed data before creating new}
+        {--lean : Skip product_attribute_values / inventories / price_indices / channels (faster, but products will not be visible in storefront — sufficient for recommender training)}
+        {--quiet-bench : Suppress progress bars (for benchmark runs)}';
 
     protected $description = 'Seed store with realistic products, customers, and behavior data for AI recommendations training';
 
@@ -464,14 +467,21 @@ class SeedRealisticStore extends Command
         'checkbox'    => 'text_value',
     ];
 
+    private bool $lean = false;
+    private bool $quietBench = false;
+
     public function handle(): int
     {
         $productCount = (int) $this->option('products');
         $customerCount = (int) $this->option('customers');
         $behaviorCount = (int) $this->option('behaviors');
+        $this->lean = (bool) $this->option('lean');
+        $this->quietBench = (bool) $this->option('quiet-bench');
 
         $this->info("=== Seeding Realistic Store ===");
-        $this->info("Products: {$productCount} | Customers: {$customerCount} | Behaviors: {$behaviorCount}");
+        $this->info("Products: {$productCount} | Customers: {$customerCount} | Behaviors: {$behaviorCount}"
+            . ($this->lean ? ' | lean=on' : '')
+            . ($this->quietBench ? ' | quiet=on' : ''));
         $this->newLine();
 
         if ($this->option('fresh')) {
@@ -502,6 +512,16 @@ class SeedRealisticStore extends Command
             $this->info("    {$type}: {$count}");
         }
 
+        // Step 5: Orders, derived from the purchase behaviours just written, so
+        // the two sources tell the same story instead of contradicting each other.
+        $orderCount = (int) $this->option('orders');
+        $ordersCreated = 0;
+        if ($orderCount > 0) {
+            $this->info('[5/5] Creating orders from purchase behaviours...');
+            $ordersCreated = $this->createOrders($orderCount);
+            $this->info("  Created {$ordersCreated} orders");
+        }
+
         $this->newLine();
         $this->info('=== Done! ===');
         $this->newLine();
@@ -510,6 +530,7 @@ class SeedRealisticStore extends Command
             ['Products', count($productMap)],
             ['Customers', count($customers)],
             ['Behaviors', $behaviorStats['total']],
+            ['Orders', $ordersCreated],
         ]);
 
         $this->newLine();
@@ -535,6 +556,15 @@ class SeedRealisticStore extends Command
 
         // Only clear our seeded data, not the root category or Bagisto demo products
         DB::table('user_behaviors')->truncate();
+
+        // Orders we created, identified by the same test customer emails.
+        $seedOrderIds = DB::table('orders')->where('customer_email', 'like', 'test%@example.com')->pluck('id');
+        if ($seedOrderIds->isNotEmpty()) {
+            DB::table('order_items')->whereIn('order_id', $seedOrderIds)->delete();
+            DB::table('addresses')->whereIn('order_id', $seedOrderIds)->delete();
+            DB::table('order_payment')->whereIn('order_id', $seedOrderIds)->delete();
+            DB::table('orders')->whereIn('id', $seedOrderIds)->delete();
+        }
 
         // Delete customers we created (email pattern test*@example.com)
         DB::table('customers')->where('email', 'like', 'test%@example.com')->delete();
@@ -715,8 +745,8 @@ class SeedRealisticStore extends Command
         $priceIndicesBatch = [];
         $categoriesBatch = [];
 
-        $bar = $this->output->createProgressBar($targetCount);
-        $bar->start();
+        $bar = $this->quietBench ? null : $this->output->createProgressBar($targetCount);
+        $bar?->start();
 
         for ($i = 0; $i < $targetCount; $i++) {
             // Pick template (cycle through, with variation)
@@ -797,7 +827,7 @@ class SeedRealisticStore extends Command
                 'parent_cat'    => $leafToParent[$catName] ?? $catName,
             ];
 
-            $bar->advance();
+            $bar?->advance();
 
             // Batch insert every 500 products
             if (count($productsBatch) >= 500 || $i === $targetCount - 1) {
@@ -811,7 +841,7 @@ class SeedRealisticStore extends Command
             }
         }
 
-        $bar->finish();
+        $bar?->finish();
         $this->newLine();
 
         // Build final product map with IDs
@@ -865,6 +895,30 @@ class SeedRealisticStore extends Command
 
             $flat['product_id'] = $productId;
             $flatWithIds[] = $flat;
+
+            // Categories — leaf + parent (always, trainer needs item_features)
+            foreach ($productMap as $pm) {
+                if ($pm['sku'] === $flat['sku']) {
+                    $prodCategories[] = [
+                        'product_id'  => $productId,
+                        'category_id' => $pm['cat_id'],
+                    ];
+                    $parentCat = $pm['parent_cat'];
+                    if (isset($categoryMap[$parentCat]) && $categoryMap[$parentCat] !== $pm['cat_id']) {
+                        $prodCategories[] = [
+                            'product_id'  => $productId,
+                            'category_id' => $categoryMap[$parentCat],
+                        ];
+                    }
+                    break;
+                }
+            }
+
+            // Lean mode: skip storefront-only tables. The recommender only needs
+            // products + product_flat (status=1) + product_categories.
+            if ($this->lean) {
+                continue;
+            }
 
             // Attribute values
             $attrMap = [
@@ -953,27 +1007,6 @@ class SeedRealisticStore extends Command
                 ];
             }
 
-            // Categories — leaf + parent
-            $metaIdx = count($flatWithIds) - 1;
-            $batchMeta = $productsBatch[$idx] ?? null;
-            // Find the matching product map entry by SKU
-            foreach ($productMap as $pm) {
-                if ($pm['sku'] === $flat['sku']) {
-                    $prodCategories[] = [
-                        'product_id'  => $productId,
-                        'category_id' => $pm['cat_id'],
-                    ];
-                    // Also assign to parent category
-                    $parentCat = $pm['parent_cat'];
-                    if (isset($categoryMap[$parentCat]) && $categoryMap[$parentCat] !== $pm['cat_id']) {
-                        $prodCategories[] = [
-                            'product_id'  => $productId,
-                            'category_id' => $categoryMap[$parentCat],
-                        ];
-                    }
-                    break;
-                }
-            }
         }
 
         // Batch insert all related tables
@@ -1083,7 +1116,7 @@ class SeedRealisticStore extends Command
         $now = Carbon::now();
         $stats = ['total' => 0, 'by_type' => []];
         $batch = [];
-        $batchSize = 500;
+        $batchSize = 2000;
 
         // Group products by category name for fast lookup
         $productsByCategory = [];
@@ -1097,8 +1130,8 @@ class SeedRealisticStore extends Command
             return ['total' => 0, 'by_type' => []];
         }
 
-        $bar = $this->output->createProgressBar($count);
-        $bar->start();
+        $bar = $this->quietBench ? null : $this->output->createProgressBar($count);
+        $bar?->start();
 
         for ($i = 0; $i < $count; $i++) {
             // Pick a random customer
@@ -1151,7 +1184,7 @@ class SeedRealisticStore extends Command
                 $batch = [];
             }
 
-            $bar->advance();
+            $bar?->advance();
         }
 
         // Flush remaining
@@ -1159,7 +1192,7 @@ class SeedRealisticStore extends Command
             DB::table('user_behaviors')->insert($batch);
         }
 
-        $bar->finish();
+        $bar?->finish();
         $this->newLine();
 
         return $stats;
@@ -1211,5 +1244,159 @@ class SeedRealisticStore extends Command
         ];
 
         return $terms[array_rand($terms)];
+    }
+
+    /**
+     * Build real orders out of the purchase events already recorded.
+     *
+     * Deriving them from behaviours rather than inventing them separately keeps
+     * the two sources consistent: a product that "sold" in the order tables is
+     * one somebody actually recorded buying.
+     */
+    private function createOrders(int $targetCount): int
+    {
+        $purchases = DB::table('user_behaviors')
+            ->join('customers', 'customers.id', '=', 'user_behaviors.customer_id')
+            ->join('product_flat', 'product_flat.product_id', '=', 'user_behaviors.product_id')
+            ->join('products', 'products.id', '=', 'user_behaviors.product_id')
+            ->where('user_behaviors.event_type', BehaviorEventType::Purchase->value)
+            ->whereNotNull('user_behaviors.product_id')
+            ->select(
+                'user_behaviors.customer_id',
+                'user_behaviors.product_id',
+                'user_behaviors.created_at',
+                'customers.email',
+                'customers.first_name',
+                'customers.last_name',
+                'product_flat.name as product_name',
+                'product_flat.price',
+                'products.sku',
+                'products.type as product_type',
+            )
+            ->orderBy('user_behaviors.created_at')
+            ->get();
+
+        if ($purchases->isEmpty()) {
+            $this->warn('  No purchase behaviours to build orders from.');
+
+            return 0;
+        }
+
+        // One order per customer per day: a person buying three things in an
+        // afternoon placed one order, not three.
+        // Most recent baskets, not the earliest: a window that stops short of
+        // today leaves week-on-week comparisons with nothing to compare.
+        $baskets = $purchases->groupBy(fn ($p) => $p->customer_id.'|'.substr((string) $p->created_at, 0, 10))
+            ->take(-$targetCount);
+
+        $nextIncrement = (int) (DB::table('orders')->max('increment_id') ?? 0);
+        $statuses = ['completed', 'completed', 'completed', 'processing', 'pending', 'canceled'];
+        $bar = $this->quietBench ? null : $this->output->createProgressBar($baskets->count());
+        $bar?->start();
+        $created = 0;
+
+        foreach ($baskets as $items) {
+            $first = $items->first();
+            $placedAt = Carbon::parse($first->created_at);
+            $subTotal = 0.0;
+            $qtyTotal = 0;
+
+            foreach ($items as $item) {
+                $subTotal += (float) $item->price;
+                $qtyTotal++;
+            }
+
+            $orderId = DB::table('orders')->insertGetId([
+                'increment_id' => ++$nextIncrement,
+                'status' => $statuses[$created % count($statuses)],
+                'channel_name' => 'Default',
+                'is_guest' => 0,
+                'customer_email' => $first->email,
+                'customer_first_name' => $first->first_name,
+                'customer_last_name' => $first->last_name,
+                'customer_id' => $first->customer_id,
+                'customer_type' => \Webkul\Customer\Models\Customer::class,
+                'shipping_method' => 'free_free',
+                'shipping_title' => 'Free Shipping - Free Shipping',
+                'shipping_description' => 'Free Shipping',
+                'total_item_count' => $items->count(),
+                'total_qty_ordered' => $qtyTotal,
+                'base_currency_code' => 'USD',
+                'channel_currency_code' => 'USD',
+                'order_currency_code' => 'USD',
+                'grand_total' => $subTotal,
+                'base_grand_total' => $subTotal,
+                'sub_total' => $subTotal,
+                'base_sub_total' => $subTotal,
+                'sub_total_incl_tax' => $subTotal,
+                'base_sub_total_incl_tax' => $subTotal,
+                'channel_id' => 1,
+                'channel_type' => \Webkul\Core\Models\Channel::class,
+                'created_at' => $placedAt,
+                'updated_at' => $placedAt,
+            ]);
+
+            $orderItems = [];
+            foreach ($items as $item) {
+                $orderItems[] = [
+                    'sku' => $item->sku,
+                    'type' => $item->product_type,
+                    'name' => $item->product_name,
+                    'weight' => 0,
+                    'total_weight' => 0,
+                    'qty_ordered' => 1,
+                    'price' => $item->price,
+                    'base_price' => $item->price,
+                    'total' => $item->price,
+                    'base_total' => $item->price,
+                    'price_incl_tax' => $item->price,
+                    'base_price_incl_tax' => $item->price,
+                    'total_incl_tax' => $item->price,
+                    'base_total_incl_tax' => $item->price,
+                    'product_id' => $item->product_id,
+                    'product_type' => \Webkul\Product\Models\Product::class,
+                    'order_id' => $orderId,
+                    'additional' => json_encode(['locale' => 'en', 'quantity' => 1]),
+                    'created_at' => $placedAt,
+                    'updated_at' => $placedAt,
+                ];
+            }
+            DB::table('order_items')->insert($orderItems);
+
+            foreach (['order_billing', 'order_shipping'] as $addressType) {
+                DB::table('addresses')->insert([
+                    'address_type' => $addressType,
+                    'customer_id' => $first->customer_id,
+                    'order_id' => $orderId,
+                    'first_name' => $first->first_name,
+                    'last_name' => $first->last_name,
+                    'address' => '1 Test Street',
+                    'city' => 'Testville',
+                    'state' => 'CA',
+                    'country' => 'US',
+                    'postcode' => '90001',
+                    'email' => $first->email,
+                    'phone' => '5550000000',
+                    'created_at' => $placedAt,
+                    'updated_at' => $placedAt,
+                ]);
+            }
+
+            DB::table('order_payment')->insert([
+                'order_id' => $orderId,
+                'method' => 'cashondelivery',
+                'method_title' => 'Cash On Delivery',
+                'created_at' => $placedAt,
+                'updated_at' => $placedAt,
+            ]);
+
+            $created++;
+            $bar?->advance();
+        }
+
+        $bar?->finish();
+        $this->newLine();
+
+        return $created;
     }
 }

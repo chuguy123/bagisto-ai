@@ -21,48 +21,33 @@ class DataFetcher:
 
         Respects two limits:
         - training_data_window_days: only fetches events from the last N days
-        - training_max_interactions: stops fetching after N interactions (RAM safety)
+        - training_max_interactions: truncates after N interactions (RAM safety)
 
-        Returns aggregated interactions: [{customer_id, product_id, weight}, ...]
+        Returns aggregated interactions: [{customer_id, product_id, weight}, ...].
+        Single non-paginated request — paginated GROUP BY was O(P^2).
         """
-        interactions: list[dict[str, Any]] = []
-        page = 1
-        max_interactions = settings.training_max_interactions
-
+        params: dict[str, Any] = {}
         since = self._calculate_since()
         if since:
+            params["since"] = since
             logger.info(f"Fetching interactions since {since} ({settings.training_data_window_days} day window)")
 
-        while True:
-            params: dict[str, Any] = {"per_page": 5000, "page": page}
-            if since:
-                params["since"] = since
+        response = httpx.get(
+            f"{self.base_url}/api/v1/internal/interactions",
+            headers=self.headers,
+            params=params,
+            timeout=600.0,
+        )
+        response.raise_for_status()
+        interactions = response.json().get("data", [])
 
-            response = httpx.get(
-                f"{self.base_url}/api/v1/internal/interactions",
-                headers=self.headers,
-                params=params,
-                timeout=30.0,
+        max_interactions = settings.training_max_interactions
+        if len(interactions) > max_interactions:
+            logger.warning(
+                f"Reached max interactions limit ({max_interactions}), "
+                f"truncating from {len(interactions)}"
             )
-            response.raise_for_status()
-            data = response.json()
-
-            rows = data.get("data", [])
-            interactions.extend(rows)
-
-            logger.info(f"Fetched page {page}: {len(rows)} interactions (total: {len(interactions)})")
-
-            if len(interactions) >= max_interactions:
-                logger.warning(
-                    f"Reached max interactions limit ({max_interactions}), "
-                    f"truncating from {len(interactions)}"
-                )
-                interactions = interactions[:max_interactions]
-                break
-
-            if page >= data.get("last_page", 1):
-                break
-            page += 1
+            interactions = interactions[:max_interactions]
 
         logger.info(
             f"Total interactions fetched: {len(interactions)} "
@@ -72,26 +57,13 @@ class DataFetcher:
 
     def fetch_products(self) -> list[dict[str, Any]]:
         """Fetch product metadata (id, category_ids) for item features."""
-        products: list[dict[str, Any]] = []
-        page = 1
-
-        while True:
-            response = httpx.get(
-                f"{self.base_url}/api/v1/internal/products",
-                headers=self.headers,
-                params={"per_page": 5000, "page": page},
-                timeout=30.0,
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            rows = data.get("data", [])
-            products.extend(rows)
-
-            if page >= data.get("last_page", 1):
-                break
-            page += 1
-
+        response = httpx.get(
+            f"{self.base_url}/api/v1/internal/products",
+            headers=self.headers,
+            timeout=300.0,
+        )
+        response.raise_for_status()
+        products = response.json().get("data", [])
         logger.info(f"Total products fetched: {len(products)}")
         return products
 

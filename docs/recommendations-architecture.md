@@ -1,7 +1,5 @@
 # Recommendation System Architecture
 
-Paste the code blocks below into https://mermaid.live to render diagrams.
-
 ---
 
 ## 1. Full System Overview
@@ -126,8 +124,8 @@ flowchart TB
 flowchart TD
     START((Kafka event<br/>received)) --> ADD[Add to Redis buffer]
     ADD --> CHECK{buffer.size >= threshold?}
-    CHECK -->|"No (e.g. 4/50)"| WAIT((Wait for<br/>next event))
-    CHECK -->|"Yes (e.g. 50/50)"| LOCK{Training lock<br/>available?}
+    CHECK -->|"No (e.g. 4/5)"| WAIT((Wait for<br/>next event))
+    CHECK -->|"Yes (e.g. 5/5)"| LOCK{Training lock<br/>available?}
     LOCK -->|No — training<br/>already running| WAIT
     LOCK -->|Yes| DRAIN[Drain buffer<br/>atomically]
     DRAIN --> MODEL_CHECK{Model loaded?}
@@ -197,7 +195,7 @@ flowchart LR
 | Variable | Default | Description |
 |---|---|---|
 | `RETRAIN_INTERVAL_HOURS` | 6 | Periodic full retrain interval |
-| `KAFKA_RETRAIN_THRESHOLD` | 50 | Events in buffer to trigger retrain |
+| `KAFKA_RETRAIN_THRESHOLD` | 5 | Events in buffer to trigger retrain |
 | `TRAINING_DATA_WINDOW_DAYS` | 90 | Only fetch events from last N days (0 = all) |
 | `TRAINING_MAX_INTERACTIONS` | 500000 | Max interactions per training run (RAM safety) |
 | `behaviors:prune --days=` | 180 | Delete DB events older than N days |
