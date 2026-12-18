@@ -1,6 +1,9 @@
-# Bagisto AI — real-time personalized recommendations for e-commerce
+# Bagisto AI — real-time recommendations and LLM store analytics for e-commerce
 
-An event-driven recommendation system built on top of [Bagisto](https://bagisto.com) (Laravel 11 + Vue). Customer behavior is streamed through **Kafka** to a **Python / FastAPI** ML microservice that learns from it and serves "Recommended for you" and "Similar products" blocks to the storefront in near real time.
+An AI layer for an online store built on top of [Bagisto](https://bagisto.com) (Laravel 11 + Vue):
+
+1. **Recommendations** — customer behavior is streamed through **Kafka** to a **Python / FastAPI** ML microservice that learns from it and serves "Recommended for you" and "Similar products" blocks in near real time.
+2. **LLM store analytics** — **OpenAI** models grade product copy, flag price anomalies, analyze sales trends and write a summary briefing for the store owner, with a hard spending budget per run.
 
 > Built end-to-end by me — from the event pipeline and ML service to the Laravel API, caching, Docker environment and tests. Developed in an AI-assisted workflow (Claude Code + Laravel Boost MCP, see [`AGENTS.md`](AGENTS.md)) with every change reviewed and covered by tests.
 
@@ -49,10 +52,38 @@ Detailed diagrams (training decision flow, data flow): [`docs/recommendations-ar
 | Cold start | Popular-products fallback for users without history |
 | Security between services | Internal API protected by a service key; customer API via Laravel Sanctum tokens |
 
+## LLM store analytics
+
+Scheduled AI analysis of the catalog and sales, built as Laravel services behind an `AiAnalystInterface`.
+
+| Analysis | What it does |
+|---|---|
+| Product copy quality | Grades descriptions against a rubric; uniqueness is **measured** (duplicate-text detection), not asked from the model |
+| Price anomalies | Finds prices that sit outside their category range |
+| Sales trends | Reports what sells, what stalls and what nobody touches |
+| Summary briefing | Combines the three analyses into one report for the store owner, served via API |
+
+Engineering details:
+
+- **Cost control** — every model call is metered against its run (`MeteredAnalyst`); a run stops at a hard USD budget and records what it left unprocessed instead of silently truncating.
+- **Model routing** — the cheap model (`gpt-4o-mini`) handles per-product grading; the stronger model (`gpt-4o`) is used once per report for the summary.
+- **Event-driven re-grading** — when a product changes, an event goes through Kafka and a Horizon job re-grades only that product's copy.
+- **Testable without API calls** — a `FakeAiAnalyst` replaces OpenAI in tests, so the whole pipeline is covered by Pest tests without spending tokens.
+- **Scheduling** — prices and sales are analyzed daily, product copy weekly.
+
+```bash
+make artisan cmd="ai:ping"              # check OpenAI credentials
+make artisan cmd="ai:analyze-products"  # grade product copy
+make artisan cmd="ai:analyze-prices --show"
+make artisan cmd="ai:analyze-sales"
+make artisan cmd="ai:report"            # build the summary briefing
+```
+
 ## Tech stack
 
 **Backend:** PHP 8.3, Laravel 11, Bagisto, Sanctum, Horizon (queues), Octane, MySQL, Redis, Elasticsearch
 **ML service:** Python, FastAPI, LightFM, aiokafka, APScheduler, Pydantic
+**LLM:** OpenAI API (gpt-4o-mini, gpt-4o), per-run cost metering and budgets
 **Infrastructure:** Docker Compose (app, nginx, MySQL, Redis, Horizon, scheduler, Kafka, Zookeeper, Kafka UI, Elasticsearch, recommendation service), Makefile
 **Frontend:** Vue.js (Bagisto storefront)
 **Testing:** Pest / PHPUnit (API feature tests), pytest (Kafka consumer, buffer, training, partial fit, recommendations)
@@ -68,6 +99,7 @@ Detailed diagrams (training decision flow, data flow): [`docs/recommendations-ar
 | GET | `/api/v1/recommendations/similar/{productId}` | Similar products |
 | GET | `/api/v1/internal/interactions`, `/internal/products` | Training data export for the ML service |
 | POST | `/api/v1/internal/cache/flush-recommendations` | Cache invalidation after training |
+| GET | `/api/v1/internal/ai/reports`, `/internal/ai/reports/{id}` | AI analysis reports |
 
 ML service: `GET /recommendations/{customer_id}`, `GET /similar/{product_id}`, `GET /popular`, `POST /train`, `GET /health`.
 
