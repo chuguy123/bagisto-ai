@@ -1,0 +1,290 @@
+services:
+
+  # ============================================================
+  # Nginx — web server
+  # ============================================================
+  nginx:
+    image: nginx:1.25-alpine
+    ports:
+      - "${APP_PORT:-80}:80"
+    volumes:
+      - .:/var/www
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # App — PHP-FPM (Laravel / Bagisto)
+  # ============================================================
+  app:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    volumes:
+      - .:/var/www
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_URL: ${APP_URL:-http://localhost}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-bagisto}
+      DB_USERNAME: ${DB_USERNAME:-bagisto}
+      DB_PASSWORD: ${DB_PASSWORD:-secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+      ELASTICSEARCH_HOST: elasticsearch:9200
+      KAFKA_BROKERS: kafka:29092
+      RECOMMENDATION_SERVICE_URL: http://recommendations:8001
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # MySQL — Bagisto officially supports MySQL only
+  # ============================================================
+  mysql:
+    image: mysql:8.0
+    ports:
+      - "${FORWARD_DB_PORT:-3306}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-secret}
+      MYSQL_DATABASE: ${DB_DATABASE:-bagisto}
+      MYSQL_USER: ${DB_USERNAME:-bagisto}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-secret}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_PASSWORD:-secret}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Redis — cache + queues
+  # ============================================================
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "${FORWARD_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Horizon — Laravel queue monitor (Task 3)
+  # ============================================================
+  horizon:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    command: ["php", "artisan", "horizon"]
+    volumes:
+      - .:/var/www
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_URL: ${APP_URL:-http://localhost}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-bagisto}
+      DB_USERNAME: ${DB_USERNAME:-bagisto}
+      DB_PASSWORD: ${DB_PASSWORD:-secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QUEUE_CONNECTION: redis
+      KAFKA_BROKERS: kafka:29092
+      RECOMMENDATION_SERVICE_URL: http://recommendations:8001
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Scheduler — runs php artisan schedule:run every minute
+  # ============================================================
+  scheduler:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    command: ["php", "artisan", "schedule:work"]
+    volumes:
+      - .:/var/www
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-bagisto}
+      DB_USERNAME: ${DB_USERNAME:-bagisto}
+      DB_PASSWORD: ${DB_PASSWORD:-secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      KAFKA_BROKERS: kafka:29092
+      RECOMMENDATION_SERVICE_URL: http://recommendations:8001
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Zookeeper — required by Kafka
+  # ============================================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Kafka — event streaming between services (Task 3+)
+  # ============================================================
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      - zookeeper
+    ports:
+      - "${FORWARD_KAFKA_PORT:-9092}:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Kafka UI — web dashboard for Kafka topics and messages
+  # ============================================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    ports:
+      - "${FORWARD_KAFKA_UI_PORT:-8080}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Recommendations — Python LightFM microservice (Task 6)
+  # ============================================================
+  recommendations:
+    build:
+      context: ./services/recommendations
+      dockerfile: Dockerfile
+    ports:
+      - "${FORWARD_RECOMMENDATIONS_PORT:-8001}:8001"
+    environment:
+      LARAVEL_API_URL: http://nginx
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MODEL_DIR: /app/models
+      RETRAIN_INTERVAL_HOURS: ${RETRAIN_INTERVAL_HOURS:-6}
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CONSUMER_GROUP: recommendations
+      KAFKA_RETRAIN_THRESHOLD: ${KAFKA_RETRAIN_THRESHOLD:-5}
+      TRAINING_DATA_WINDOW_DAYS: ${TRAINING_DATA_WINDOW_DAYS:-90}
+      TRAINING_MAX_INTERACTIONS: ${TRAINING_MAX_INTERACTIONS:-500000}
+    volumes:
+      - recommendations_models:/app/models
+    depends_on:
+      - nginx
+      - redis
+      - kafka
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+  # ============================================================
+  # Elasticsearch — smart search (Task 4)
+  # ============================================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.12.0
+    ports:
+      - "${FORWARD_ES_PORT:-9200}:9200"
+    environment:
+      - xpack.security.enabled=false
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    networks:
+      - bagisto
+    restart: unless-stopped
+
+networks:
+  bagisto:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  elasticsearch_data:
+  recommendations_models:

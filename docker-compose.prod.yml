@@ -1,0 +1,28 @@
+# Production overrides — use with:
+# docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+services:
+  app:
+    build:
+      args:
+        APP_ENV: production
+    volumes: []                          # No source mount — code is baked into image
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+    restart: always
+
+  nginx:
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # public/ baked into image, no mount
+    restart: always
+
+  postgres:
+    restart: always
+
+  redis:
+    restart: always
+
+  elasticsearch:
+    restart: always

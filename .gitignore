@@ -1,7 +1,8 @@
 # ============================================================
-# PROJECT DOCS (local planning, not for repo)
+# PROJECT DOCS
 # ============================================================
 docs/
+.claude
 
 # ============================================================
 # LARAVEL / BAGISTO
@@ -79,7 +80,8 @@ coverage.xml
 *.joblib
 *.h5
 *.model
-models/
+/services/recommendations/models/
+/services/analytics/models/
 checkpoints/
 
 # Jupyter
@@ -154,3 +156,4 @@ desktop.ini
 *.bak
 *.tmp
 *.orig
+/storage/debugbar/
